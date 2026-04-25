@@ -133,7 +133,7 @@ func registerSeasideCards() {
 		owner.NextTurnCards += 2
 		owner.NextTurnBuys += 1
 	}})
-	RegisterCard(&Card{ID: "island", Name: "Island", Cost: 4, Type: CardTypeAction, Points: func(*Player) int { return 2 }, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "island", Name: "Island", Cost: 4, Type: CardTypeAction, Types: []CardType{CardTypeAction, CardTypeVictory}, Points: func(*Player) int { return 2 }, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		trash := owner.chooseTrashFromHand(opponent, kingdom)
 		if trash != "" {
 			_ = owner.TrashCardFromHand(kingdom, trash, 1)
@@ -159,7 +159,7 @@ func registerSeasideCards() {
 		revealed := revealTopNCards(opponent, 2)
 		trashed := false
 		for _, id := range revealed {
-			if !trashed && MustCard(id).Type == CardTypeTreasure {
+			if !trashed && MustCard(id).HasType(CardTypeTreasure) {
 				kingdom.AddTrash(id, 1)
 				opponent.Cards[id]--
 				owner.VPTokens++

@@ -11,14 +11,14 @@ func registerIntrigueCards() {
 	RegisterCard(&Card{ID: "lurker", Name: "Lurker", Cost: 2, Type: CardTypeAction, PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Actions += 1
 		for _, pile := range kingdom.Supply {
-			if pile.Count > 0 && MustCard(pile.CardID).Type == CardTypeAction {
+			if pile.Count > 0 && MustCard(pile.CardID).HasType(CardTypeAction) {
 				_ = kingdom.RemoveFromSupply(pile.CardID, 1)
 				kingdom.AddTrash(pile.CardID, 1)
 				return
 			}
 		}
 		for cardID, n := range kingdom.Trash {
-			if n > 0 && MustCard(cardID).Type == CardTypeAction && kingdom.RemoveFromTrash(cardID, 1) {
+			if n > 0 && MustCard(cardID).HasType(CardTypeAction) && kingdom.RemoveFromTrash(cardID, 1) {
 				owner.addToDiscard(cardID, 1)
 				return
 			}
@@ -49,7 +49,7 @@ func registerIntrigueCards() {
 		owner.Actions += 2
 		hasAction := false
 		for cardID, n := range owner.Hand {
-			if n > 0 && MustCard(cardID).Type == CardTypeAction {
+			if n > 0 && MustCard(cardID).HasType(CardTypeAction) {
 				hasAction = true
 				break
 			}
@@ -116,7 +116,7 @@ func registerIntrigueCards() {
 		owner.Coins += 2
 		actionsPlayed := 0
 		for _, id := range owner.CardsInPlay {
-			if MustCard(id).Type == CardTypeAction {
+			if MustCard(id).HasType(CardTypeAction) {
 				actionsPlayed++
 			}
 		}
@@ -137,16 +137,18 @@ func registerIntrigueCards() {
 			return
 		}
 		_ = owner.Gain(kingdom, gain, 1)
-		switch MustCard(gain).Type {
-		case CardTypeAction:
+		gained := MustCard(gain)
+		if gained.HasType(CardTypeAction) {
 			owner.Actions += 1
-		case CardTypeTreasure:
+		}
+		if gained.HasType(CardTypeTreasure) {
 			owner.Coins += 1
-		case CardTypeVictory:
+		}
+		if gained.HasType(CardTypeVictory) {
 			owner.Draw(1)
 		}
 	}})
-	RegisterCard(&Card{ID: "mill", Name: "Mill", Cost: 4, Type: CardTypeAction, Points: func(*Player) int { return 1 }, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "mill", Name: "Mill", Cost: 4, Type: CardTypeAction, Types: []CardType{CardTypeAction, CardTypeVictory}, Points: func(*Player) int { return 1 }, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		if totalInHand(owner) >= 2 {
@@ -206,7 +208,7 @@ func registerIntrigueCards() {
 		rest := make([]string, 0, len(revealed))
 		for _, cardID := range revealed {
 			card := MustCard(cardID)
-			if cardID == "curse" || card.Type == CardTypeVictory {
+			if cardID == "curse" || card.HasType(CardTypeVictory) {
 				owner.Hand[cardID]++
 			} else {
 				rest = append(rest, cardID)
@@ -230,13 +232,13 @@ func registerIntrigueCards() {
 			return
 		}
 		gainCard := MustCard(gain)
-		if gainCard.Type == CardTypeVictory {
+		if gainCard.HasType(CardTypeVictory) {
 			_ = owner.GainToTopDeck(kingdom, gain, 1)
 			owner.VPTokens += 1
 		} else {
 			_ = owner.Gain(kingdom, gain, 1)
 		}
-		if gainCard.Type == CardTypeTreasure || gainCard.Type == CardTypeAction {
+		if gainCard.HasType(CardTypeTreasure) || gainCard.HasType(CardTypeAction) {
 			_ = opponent.Gain(kingdom, "curse", 1)
 		}
 	}})
@@ -277,8 +279,8 @@ func registerIntrigueCards() {
 			_ = owner.Gain(kingdom, gain, 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "harem", Name: "Harem", Cost: 6, Type: CardTypeTreasure, Coin: 2, PlayTreasure: func(owner *Player, quantity int) { owner.Coins += 2 * quantity }, Points: func(*Player) int { return 2 }})
-	RegisterCard(&Card{ID: "nobles", Name: "Nobles", Cost: 6, Type: CardTypeAction, Points: func(*Player) int { return 2 }, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "harem", Name: "Harem", Cost: 6, Type: CardTypeTreasure, Types: []CardType{CardTypeTreasure, CardTypeVictory}, Coin: 2, PlayTreasure: func(owner *Player, quantity int) { owner.Coins += 2 * quantity }, Points: func(*Player) int { return 2 }})
+	RegisterCard(&Card{ID: "nobles", Name: "Nobles", Cost: 6, Type: CardTypeAction, Types: []CardType{CardTypeAction, CardTypeVictory}, Points: func(*Player) int { return 2 }, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		if owner.Actions == 0 {
 			owner.Actions += 2
 		} else {

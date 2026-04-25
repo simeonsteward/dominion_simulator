@@ -12,7 +12,7 @@ func registerProsperityCards() {
 				if !ok {
 					break
 				}
-				if MustCard(cardID).Type == CardTypeTreasure {
+				if MustCard(cardID).HasType(CardTypeTreasure) {
 					owner.Discard = append(owner.Discard, cardID)
 					break
 				}
@@ -96,7 +96,7 @@ func registerProsperityCards() {
 	RegisterCard(&Card{ID: "mint", Name: "Mint", Cost: 5, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		for _, priority := range owner.Priorities.TreasurePlayPriority {
 			id := priority.CardID
-			if owner.Hand[id] > 0 && MustCard(id).Type == CardTypeTreasure {
+			if owner.Hand[id] > 0 && MustCard(id).HasType(CardTypeTreasure) {
 				_ = owner.GainToHand(kingdom, id, 1)
 				return
 			}
@@ -116,8 +116,8 @@ func registerProsperityCards() {
 		revealed := revealTopNCards(opponent, 3)
 		kept := make([]string, 0, 3)
 		for _, id := range revealed {
-			t := MustCard(id).Type
-			if t == CardTypeAction || t == CardTypeTreasure {
+			card := MustCard(id)
+			if card.HasType(CardTypeAction) || card.HasType(CardTypeTreasure) {
 				opponent.Discard = append(opponent.Discard, id)
 			} else {
 				kept = append(kept, id)
@@ -156,7 +156,7 @@ func registerProsperityCards() {
 				if !ok {
 					break
 				}
-				if MustCard(id).Type == CardTypeTreasure {
+				if MustCard(id).HasType(CardTypeTreasure) {
 					owner.Hand[id]++
 					_ = owner.PlayTreasureFromHand(id, 1)
 					break
@@ -186,7 +186,7 @@ func registerProsperityCards() {
 	RegisterCard(&Card{ID: "bank", Name: "Bank", Cost: 7, Type: CardTypeTreasure, Coin: 0, PlayTreasure: func(owner *Player, quantity int) {
 		treasures := 0
 		for _, id := range owner.CardsInPlay {
-			if MustCard(id).Type == CardTypeTreasure {
+			if MustCard(id).HasType(CardTypeTreasure) {
 				treasures++
 			}
 		}
@@ -219,7 +219,7 @@ func registerProsperityCards() {
 	RegisterCard(&Card{ID: "kings_court", Name: "King's Court", Cost: 7, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		for _, priority := range owner.Priorities.ActionPlayPriority {
 			id := priority.CardID
-			if owner.Hand[id] > 0 && MustCard(id).Type == CardTypeAction {
+			if owner.Hand[id] > 0 && MustCard(id).HasType(CardTypeAction) {
 				owner.Hand[id]--
 				owner.CardsInPlay = append(owner.CardsInPlay, id)
 				for i := 0; i < 3; i++ {

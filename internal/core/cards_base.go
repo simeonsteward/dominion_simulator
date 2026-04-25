@@ -6,6 +6,7 @@ func init() {
 	registerIntrigueCards()
 	registerSeasideCards()
 	registerProsperityCards()
+	registerCornucopiaCards()
 }
 
 func registerSupplyCards() {
@@ -24,7 +25,7 @@ func registerBaseCards() {
 		discards := 0
 		for cardID, count := range owner.Hand {
 			card := MustCard(cardID)
-			if card.Type == CardTypeVictory {
+			if card.HasType(CardTypeVictory) {
 				for i := 0; i < count; i++ {
 					if owner.DiscardCardFromHand(cardID, 1) {
 						discards++
@@ -63,7 +64,7 @@ func registerBaseCards() {
 		if !ok {
 			return
 		}
-		if MustCard(cardID).Type == CardTypeAction {
+		if MustCard(cardID).HasType(CardTypeAction) {
 			owner.Hand[cardID]++
 			_ = owner.PlayActionFromHand(cardID, opponent, kingdom)
 		} else {
@@ -83,7 +84,7 @@ func registerBaseCards() {
 			if count <= 0 {
 				continue
 			}
-			if MustCard(cardID).Type == CardTypeVictory {
+			if MustCard(cardID).HasType(CardTypeVictory) {
 				_ = opponent.TopDeckFromHand(cardID, 1)
 				break
 			}
@@ -148,7 +149,7 @@ func registerBaseCards() {
 	RegisterCard(&Card{ID: "throne_room", Name: "Throne Room", Cost: 4, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		for _, priority := range owner.Priorities.ActionPlayPriority {
 			cardID := priority.CardID
-			if owner.Hand[cardID] > 0 && MustCard(cardID).Type == CardTypeAction && priority.Condition(owner, opponent, kingdom) {
+			if owner.Hand[cardID] > 0 && MustCard(cardID).HasType(CardTypeAction) && priority.Condition(owner, opponent, kingdom) {
 				owner.Hand[cardID]--
 				owner.CardsInPlay = append(owner.CardsInPlay, cardID)
 				if MustCard(cardID).PlayAction != nil {
@@ -165,7 +166,7 @@ func registerBaseCards() {
 		trashedTreasure := false
 		for _, cardID := range revealed {
 			card := MustCard(cardID)
-			if !trashedTreasure && card.Type == CardTypeTreasure && cardID != "copper" {
+			if !trashedTreasure && card.HasType(CardTypeTreasure) && cardID != "copper" {
 				kingdom.AddTrash(cardID, 1)
 				opponent.Cards[cardID]--
 				trashedTreasure = true
@@ -184,7 +185,7 @@ func registerBaseCards() {
 			}
 			card := MustCard(cardID)
 			// Discard weak cards, keep stronger cards on top.
-			if cardID == "curse" || card.Type == CardTypeVictory {
+			if cardID == "curse" || card.HasType(CardTypeVictory) {
 				p.Discard = append(p.Discard, cardID)
 			} else {
 				p.Deck = append([]string{cardID}, p.Deck...)
@@ -196,7 +197,7 @@ func registerBaseCards() {
 		trashed := ""
 		for _, cardID := range revealed {
 			card := MustCard(cardID)
-			if card.Type == CardTypeTreasure && cardID != "copper" {
+			if card.HasType(CardTypeTreasure) && cardID != "copper" {
 				if trashed == "" || MustCard(cardID).Cost > MustCard(trashed).Cost {
 					if trashed != "" {
 						opponent.Discard = append(opponent.Discard, trashed)
@@ -244,7 +245,7 @@ func registerBaseCards() {
 				break
 			}
 			card := MustCard(cardID)
-			if card.Type == CardTypeTreasure {
+			if card.HasType(CardTypeTreasure) {
 				owner.Hand[cardID]++
 				treasuresFound++
 			} else {
@@ -260,14 +261,14 @@ func registerBaseCards() {
 	RegisterCard(&Card{ID: "mine", Name: "Mine", Cost: 5, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		trashID := ""
 		for _, priority := range owner.Priorities.TrashPriority {
-			if owner.Hand[priority.CardID] > 0 && MustCard(priority.CardID).Type == CardTypeTreasure && priority.Condition(owner, opponent, kingdom) {
+			if owner.Hand[priority.CardID] > 0 && MustCard(priority.CardID).HasType(CardTypeTreasure) && priority.Condition(owner, opponent, kingdom) {
 				trashID = priority.CardID
 				break
 			}
 		}
 		if trashID == "" {
 			for cardID, count := range owner.Hand {
-				if count > 0 && MustCard(cardID).Type == CardTypeTreasure {
+				if count > 0 && MustCard(cardID).HasType(CardTypeTreasure) {
 					trashID = cardID
 					break
 				}
@@ -290,7 +291,7 @@ func registerBaseCards() {
 		revealed := revealTopNCards(owner, 2)
 		for _, cardID := range revealed {
 			card := MustCard(cardID)
-			if cardID == "curse" || card.Type == CardTypeVictory {
+			if cardID == "curse" || card.HasType(CardTypeVictory) {
 				kingdom.AddTrash(cardID, 1)
 				owner.Cards[cardID]--
 				continue

@@ -148,6 +148,19 @@ func (k *Kingdom) Initialize(numPlayers int) {
 	k.addSupply("forge", 10)
 	k.addSupply("kings_court", 10)
 	k.addSupply("peddler", 10)
+	k.addSupply("hamlet", 10)
+	k.addSupply("fortune_teller", 10)
+	k.addSupply("menagerie", 10)
+	k.addSupply("farming_village", 10)
+	k.addSupply("horse_traders", 10)
+	k.addSupply("remake", 10)
+	k.addSupply("tournament", 10)
+	k.addSupply("young_witch", 10)
+	k.addSupply("harvest", 10)
+	k.addSupply("horn_of_plenty", 10)
+	k.addSupply("hunting_party", 10)
+	k.addSupply("jester", 10)
+	k.addSupply("fairgrounds", numVictoryCards)
 }
 
 func (k *Kingdom) RemoveFromSupply(cardID string, n int) bool {

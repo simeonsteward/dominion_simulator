@@ -32,7 +32,7 @@ func chooseDiscardCard(p *Player, opponent *Player, kingdom *Kingdom) string {
 			continue
 		}
 		card := MustCard(cardID)
-		if card.ID == "curse" || card.Type == CardTypeVictory {
+		if card.ID == "curse" || card.HasType(CardTypeVictory) {
 			return cardID
 		}
 	}

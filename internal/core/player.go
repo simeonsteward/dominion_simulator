@@ -115,7 +115,7 @@ func (p *Player) Cleanup() {
 
 func (p *Player) PlayTreasureFromHand(cardID string, n int) bool {
 	card := MustCard(cardID)
-	if card.Type != CardTypeTreasure || p.Hand[cardID] < n {
+	if !card.HasType(CardTypeTreasure) || p.Hand[cardID] < n {
 		return false
 	}
 	if card.PlayTreasure != nil {
@@ -134,7 +134,7 @@ func (p *Player) PlayTreasureFromHand(cardID string, n int) bool {
 
 func (p *Player) PlayActionFromHand(cardID string, opponent *Player, kingdom *Kingdom) bool {
 	card := MustCard(cardID)
-	if p.Actions < 1 || card.Type != CardTypeAction || p.Hand[cardID] < 1 {
+	if p.Actions < 1 || !card.HasType(CardTypeAction) || p.Hand[cardID] < 1 {
 		return false
 	}
 	if card.PlayAction != nil {
@@ -290,7 +290,7 @@ func (p *Player) chooseBuyUpToCost(opponent *Player, kingdom *Kingdom, maxCost i
 		if pile == nil || pile.Count <= 0 || card.Cost > maxCost {
 			continue
 		}
-		if treasureOnly && card.Type != CardTypeTreasure {
+		if treasureOnly && !card.HasType(CardTypeTreasure) {
 			continue
 		}
 		if priority.Condition(p, opponent, kingdom) {
@@ -351,7 +351,7 @@ func (p *Player) TotalCoinInDeck() int {
 	total := 0
 	for cardID, qty := range p.Cards {
 		card := MustCard(cardID)
-		if card.Type == CardTypeTreasure {
+		if card.HasType(CardTypeTreasure) {
 			total += card.Coin * qty
 		}
 	}

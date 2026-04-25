@@ -74,7 +74,7 @@ func valueFunc(v ConditionValue) (func(*core.Player, *core.Player, *core.Kingdom
 		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
 			total := 0
 			for cardID, qty := range p.Cards {
-				if core.MustCard(cardID).Type == ct {
+				if core.MustCard(cardID).HasType(ct) {
 					total += qty
 				}
 			}
