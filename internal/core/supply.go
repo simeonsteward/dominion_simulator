@@ -19,9 +19,9 @@ type Kingdom struct {
 	GameState    GameOverState          `json:"game_state"`
 }
 
-func NewKingdom() *Kingdom {
+func NewKingdom(numPlayers int) *Kingdom {
 	k := &Kingdom{Supply: map[string]*SupplyPile{}, Trash: map[string]int{}, EmptyPilesTo: 3, GameState: GameNotOver}
-	k.Initialize()
+	k.Initialize(numPlayers)
 	return k
 }
 
@@ -29,14 +29,19 @@ func (k *Kingdom) addSupply(cardID string, count int) {
 	k.Supply[cardID] = &SupplyPile{CardID: cardID, Count: count}
 }
 
-func (k *Kingdom) Initialize() {
-	k.addSupply("curse", 10)
+func (k *Kingdom) Initialize(numPlayers int) {
+	numVictoryCards := 8
+	if numPlayers > 2 {
+		numVictoryCards = 12
+	}
+
+	k.addSupply("curse", (numPlayers-1) *10)
 	k.addSupply("copper", 60)
 	k.addSupply("silver", 40)
 	k.addSupply("gold", 30)
-	k.addSupply("estate", 8)
-	k.addSupply("duchy", 8)
-	k.addSupply("province", 8)
+	k.addSupply("estate", numVictoryCards)
+	k.addSupply("duchy", numVictoryCards)
+	k.addSupply("province", numVictoryCards)
 	k.addSupply("cellar", 10)
 	k.addSupply("moat", 10)
 	k.addSupply("harbinger", 10)
@@ -48,7 +53,7 @@ func (k *Kingdom) Initialize() {
 	k.addSupply("village", 10)
 	k.addSupply("workshop", 10)
 	k.addSupply("bureaucrat", 10)
-	k.addSupply("gardens", 8)
+	k.addSupply("gardens", numVictoryCards)
 	k.addSupply("militia", 10)
 	k.addSupply("moneylender", 10)
 	k.addSupply("poacher", 10)
@@ -86,15 +91,15 @@ func (k *Kingdom) Initialize() {
 	k.addSupply("mining_village", 10)
 	k.addSupply("secret_passage", 10)
 	k.addSupply("courtier", 10)
-	k.addSupply("duke", 8)
+	k.addSupply("duke", numVictoryCards)
 	k.addSupply("minion", 10)
 	k.addSupply("patrol", 10)
 	k.addSupply("replace", 10)
 	k.addSupply("torturer", 10)
 	k.addSupply("trading_post", 10)
 	k.addSupply("upgrade", 10)
-	k.addSupply("harem", 8)
-	k.addSupply("nobles", 8)
+	k.addSupply("harem", numVictoryCards)
+	k.addSupply("nobles", numVictoryCards)
 	k.addSupply("lighthouse", 10)
 	k.addSupply("pearl_diver", 10)
 	k.addSupply("ambassador", 10)
@@ -112,11 +117,37 @@ func (k *Kingdom) Initialize() {
 	k.addSupply("merchant_ship", 10)
 	k.addSupply("tactician", 10)
 	k.addSupply("wharf", 10)
-	k.addSupply("island", 8)
+	k.addSupply("island", numVictoryCards)
 	k.addSupply("haven", 10)
 	k.addSupply("navigator", 10)
 	k.addSupply("pirate_ship", 10)
 	k.addSupply("ghost_ship", 10)
+	k.addSupply("platinum", 12)
+	k.addSupply("colony", numVictoryCards)
+	k.addSupply("loan", 10)
+	k.addSupply("trade_route", 10)
+	k.addSupply("watchtower", 10)
+	k.addSupply("bishop", 10)
+	k.addSupply("monument", 10)
+	k.addSupply("quarry", 10)
+	k.addSupply("talisman", 10)
+	k.addSupply("workers_village", 10)
+	k.addSupply("city", 10)
+	k.addSupply("contraband", 10)
+	k.addSupply("counting_house", 10)
+	k.addSupply("mint", 10)
+	k.addSupply("mountebank", 10)
+	k.addSupply("rabble", 10)
+	k.addSupply("vault", 10)
+	k.addSupply("venture", 10)
+	k.addSupply("goons", 10)
+	k.addSupply("grand_market", 10)
+	k.addSupply("hoard", 10)
+	k.addSupply("bank", 10)
+	k.addSupply("expand", 10)
+	k.addSupply("forge", 10)
+	k.addSupply("kings_court", 10)
+	k.addSupply("peddler", 10)
 }
 
 func (k *Kingdom) RemoveFromSupply(cardID string, n int) bool {

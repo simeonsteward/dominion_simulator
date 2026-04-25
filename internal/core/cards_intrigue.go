@@ -1,11 +1,9 @@
 package core
 
-import "sort"
-
 func registerIntrigueCards() {
-	RegisterCard(&Card{ID: "courtyard", Name: "Courtyard", Cost: 2, Type: CardTypeAction, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "courtyard", Name: "Courtyard", Cost: 2, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(3)
-		cardID := chooseDiscardCard(owner)
+		cardID := chooseDiscardCard(owner, opponent, kingdom)
 		if cardID != "" {
 			_ = owner.TopDeckFromHand(cardID, 1)
 		}
@@ -33,8 +31,8 @@ func registerIntrigueCards() {
 	RegisterCard(&Card{ID: "masquerade", Name: "Masquerade", Cost: 3, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(2)
 		opponent.Draw(2)
-		passOwner := chooseDiscardCard(owner)
-		passOpp := chooseDiscardCard(opponent)
+		passOwner := chooseDiscardCard(owner, opponent, kingdom)
+		passOpp := chooseDiscardCard(opponent, owner, kingdom)
 		if passOwner != "" {
 			_ = owner.DiscardCardFromHand(passOwner, 1)
 			opponent.Hand[passOwner]++
@@ -148,12 +146,12 @@ func registerIntrigueCards() {
 			owner.Draw(1)
 		}
 	}})
-	RegisterCard(&Card{ID: "mill", Name: "Mill", Cost: 4, Type: CardTypeAction, Points: func(*Player) int { return 1 }, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "mill", Name: "Mill", Cost: 4, Type: CardTypeAction, Points: func(*Player) int { return 1 }, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		if totalInHand(owner) >= 2 {
-			a := chooseDiscardCard(owner)
-			b := chooseDiscardCard(owner)
+			a := chooseDiscardCard(owner, opponent, kingdom)
+			b := chooseDiscardCard(owner, opponent, kingdom)
 			if a != "" && owner.DiscardCardFromHand(a, 1) {
 				if b != "" && owner.DiscardCardFromHand(b, 1) {
 					owner.Coins += 2
@@ -171,10 +169,10 @@ func registerIntrigueCards() {
 			owner.Coins += 2
 		}
 	}})
-	RegisterCard(&Card{ID: "secret_passage", Name: "Secret Passage", Cost: 4, Type: CardTypeAction, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "secret_passage", Name: "Secret Passage", Cost: 4, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(2)
 		owner.Actions += 1
-		cardID := chooseDiscardCard(owner)
+		cardID := chooseDiscardCard(owner, opponent, kingdom)
 		if cardID == "" || owner.Hand[cardID] <= 0 {
 			return
 		}
@@ -246,7 +244,7 @@ func registerIntrigueCards() {
 		owner.Draw(3)
 		if totalInHand(opponent) > 3 {
 			for i := 0; i < 2; i++ {
-				cardID := chooseDiscardCard(opponent)
+				cardID := chooseDiscardCard(opponent, owner, kingdom)
 				if cardID == "" || !opponent.DiscardCardFromHand(cardID, 1) {
 					break
 				}
@@ -289,28 +287,3 @@ func registerIntrigueCards() {
 	}})
 }
 
-func gainByExactCost(kingdom *Kingdom, cost int) string {
-	candidates := make([]string, 0)
-	for cardID, pile := range kingdom.Supply {
-		if pile.Count > 0 && MustCard(cardID).Cost == cost {
-			candidates = append(candidates, cardID)
-		}
-	}
-	sort.Strings(candidates)
-	if len(candidates) == 0 {
-		return ""
-	}
-	return candidates[0]
-}
-
-func mostCommonCard(p *Player) string {
-	bestID := ""
-	bestN := -1
-	for id, n := range p.Cards {
-		if n > bestN {
-			bestN = n
-			bestID = id
-		}
-	}
-	return bestID
-}

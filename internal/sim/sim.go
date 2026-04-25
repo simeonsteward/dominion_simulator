@@ -30,11 +30,12 @@ func Run(cfg Config) Summary {
 	var wins, ties, losses uint64
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for i := range jobs {
-				result := core.RunGame(cfg.Seed+int64(i*13), i%2 != 0, cfg.P1, cfg.P2)
+				result, err := core.RunGame(cfg.Seed+int64(i*13), i%2 != 0, cfg.P1, cfg.P2)
+				if err != nil {
+					panic(err)
+				}
 				switch result {
 				case core.GameResultWin:
 					atomic.AddUint64(&wins, 1)
@@ -44,7 +45,7 @@ func Run(cfg Config) Summary {
 					atomic.AddUint64(&losses, 1)
 				}
 			}
-		}()
+		})
 	}
 	for i := 0; i < cfg.Trials; i++ {
 		jobs <- i

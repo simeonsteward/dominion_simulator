@@ -14,7 +14,7 @@ func TestCompileTrueCondition(t *testing.T) {
 	}
 	p := core.NewPlayer("a", &core.PlayerPriorities{Name: "a"}, nil)
 	o := core.NewPlayer("b", &core.PlayerPriorities{Name: "b"}, nil)
-	if !cond(p, o, core.NewKingdom()) {
+	if !cond(p, o, core.NewKingdom(2)) {
 		t.Fatal("expected true condition")
 	}
 }

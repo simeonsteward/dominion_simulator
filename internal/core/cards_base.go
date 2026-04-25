@@ -5,6 +5,7 @@ func init() {
 	registerBaseCards()
 	registerIntrigueCards()
 	registerSeasideCards()
+	registerProsperityCards()
 }
 
 func registerSupplyCards() {
@@ -95,10 +96,10 @@ func registerBaseCards() {
 		}
 		return totalCards / 10
 	}})
-	RegisterCard(&Card{ID: "militia", Name: "Militia", Cost: 4, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "militia", Name: "Militia", Cost: 4, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		for totalInHand(opponent) > 3 {
-			cardID := chooseDiscardCard(opponent)
+			cardID := chooseDiscardCard(opponent, owner, kingdom)
 			if cardID == "" || !opponent.DiscardCardFromHand(cardID, 1) {
 				break
 			}
@@ -109,7 +110,7 @@ func registerBaseCards() {
 			owner.Coins += 3
 		}
 	}})
-	RegisterCard(&Card{ID: "poacher", Name: "Poacher", Cost: 4, Type: CardTypeAction, PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "poacher", Name: "Poacher", Cost: 4, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Coins += 1
@@ -120,7 +121,7 @@ func registerBaseCards() {
 			}
 		}
 		for i := 0; i < empties; i++ {
-			cardID := chooseDiscardCard(owner)
+			cardID := chooseDiscardCard(owner, opponent, kingdom)
 			if cardID == "" || !owner.DiscardCardFromHand(cardID, 1) {
 				break
 			}
@@ -305,47 +306,10 @@ func registerBaseCards() {
 		if gain := owner.chooseBuyUpToCost(opponent, kingdom, 5, false); gain != "" {
 			_ = owner.GainToHand(kingdom, gain, 1)
 		}
-		cardID := chooseDiscardCard(owner)
+		cardID := chooseDiscardCard(owner, opponent, kingdom)
 		if cardID != "" {
 			_ = owner.TopDeckFromHand(cardID, 1)
 		}
 	}})
 }
 
-func totalInHand(p *Player) int {
-	total := 0
-	for _, n := range p.Hand {
-		total += n
-	}
-	return total
-}
-
-func chooseDiscardCard(p *Player) string {
-	for cardID, count := range p.Hand {
-		if count <= 0 {
-			continue
-		}
-		card := MustCard(cardID)
-		if cardID == "curse" || card.Type == CardTypeVictory {
-			return cardID
-		}
-	}
-	for cardID, count := range p.Hand {
-		if count > 0 {
-			return cardID
-		}
-	}
-	return ""
-}
-
-func revealTopNCards(p *Player, n int) []string {
-	out := make([]string, 0, n)
-	for i := 0; i < n; i++ {
-		cardID, ok := p.RemoveTopDeck()
-		if !ok {
-			break
-		}
-		out = append(out, cardID)
-	}
-	return out
-}

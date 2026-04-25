@@ -15,7 +15,7 @@ func registerSeasideCards() {
 		}
 	}})
 	RegisterCard(&Card{ID: "ambassador", Name: "Ambassador", Cost: 3, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
-		cardID := chooseDiscardCard(owner)
+		cardID := chooseDiscardCard(owner, opponent, kingdom)
 		if cardID == "" || owner.Hand[cardID] <= 0 {
 			return
 		}
@@ -54,11 +54,11 @@ func registerSeasideCards() {
 			_ = owner.Gain(kingdom, gain, 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "warehouse", Name: "Warehouse", Cost: 3, Type: CardTypeAction, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "warehouse", Name: "Warehouse", Cost: 3, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(3)
 		owner.Actions += 1
 		for i := 0; i < 3; i++ {
-			cardID := chooseDiscardCard(owner)
+			cardID := chooseDiscardCard(owner, opponent, kingdom)
 			if cardID == "" || !owner.DiscardCardFromHand(cardID, 1) {
 				break
 			}
@@ -139,10 +139,10 @@ func registerSeasideCards() {
 			_ = owner.TrashCardFromHand(kingdom, trash, 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "haven", Name: "Haven", Cost: 2, Type: CardTypeAction, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "haven", Name: "Haven", Cost: 2, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
-		cardID := chooseDiscardCard(owner)
+		cardID := chooseDiscardCard(owner, opponent, kingdom)
 		if cardID != "" {
 			_ = owner.TopDeckFromHand(cardID, 1)
 			owner.NextTurnCards += 1
@@ -169,10 +169,10 @@ func registerSeasideCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "ghost_ship", Name: "Ghost Ship", Cost: 5, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "ghost_ship", Name: "Ghost Ship", Cost: 5, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(2)
 		for totalInHand(opponent) > 3 {
-			cardID := chooseDiscardCard(opponent)
+			cardID := chooseDiscardCard(opponent, owner, kingdom)
 			if cardID == "" {
 				break
 			}

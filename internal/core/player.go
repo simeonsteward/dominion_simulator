@@ -1,6 +1,9 @@
 package core
 
-import "math/rand"
+import (
+	"errors"
+	"math/rand"
+)
 
 type CompiledCondition func(player, opponent *Player, kingdom *Kingdom) bool
 
@@ -14,6 +17,7 @@ type PlayerPriorities struct {
 	BuyPriority          []CardCondition
 	ActionPlayPriority   []CardCondition
 	TreasurePlayPriority []CardCondition
+	DiscardPriority      []CardCondition
 	TrashPriority        []CardCondition
 }
 
@@ -53,11 +57,14 @@ func (p *Player) addToDiscard(cardID string, n int) {
 	p.Cards[cardID] += n
 }
 
-func (p *Player) Initialize(k *Kingdom) {
-	k.RemoveFromSupply("copper", 7)
-	p.addToDiscard("copper", 7)
+func (p *Player) Initialize(k *Kingdom) error {
+	if !p.Gain(k, "copper", 7) {
+		return errors.New("player.Initialize.FailedToGainCopper")
+	}
+	// Estates are not taken from the supply
 	p.addToDiscard("estate", 3)
 	p.Cleanup()
+	return nil
 }
 
 func (p *Player) shuffle() {

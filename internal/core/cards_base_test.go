@@ -17,7 +17,7 @@ func testPriorities() *PlayerPriorities {
 }
 
 func newTestPlayers() (*Player, *Player, *Kingdom) {
-	k := NewKingdom()
+	k := NewKingdom(2)
 	p := NewPlayer("p1", testPriorities(), rand.New(rand.NewSource(1)))
 	o := NewPlayer("p2", testPriorities(), rand.New(rand.NewSource(2)))
 	return p, o, k
