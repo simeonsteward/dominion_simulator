@@ -25,6 +25,13 @@ type Kingdom struct {
 	Trash        map[string]int         `json:"trash"`
 	EmptyPilesTo int                    `json:"empty_piles_to_end"`
 	GameState    GameOverState          `json:"game_state"`
+	// OrderedQueues holds the ordered-pile groups (Knights, Ruins,
+	// Loot, Empires split piles): group ID -> queue, FRONT (index 0)
+	// = top = the only buyable/gainable card. Queued groups have no
+	// Supply entries; see ordered.go (InitOrderedPiles, PileAvailable,
+	// PileCountFor). Empty map until InitOrderedPiles collapses the
+	// per-card piles, so kingdoms that never call it behave as before.
+	OrderedQueues map[string][]string `json:"ordered_queues"`
 	// Boons and Hexes are the per-kingdom Boon/Hex decks (card IDs), lazily
 	// populated by ensureBoonHexDecks from BoonDeckIDs/HexDeckIDs on first
 	// DrawBoon/DrawHex. Landscapes holds the landscape card IDs in this
@@ -42,7 +49,7 @@ type Kingdom struct {
 }
 
 func NewKingdom(numPlayers int) *Kingdom {
-	k := &Kingdom{Supply: map[string]*SupplyPile{}, Trash: map[string]int{}, EmptyPilesTo: 3, GameState: GameNotOver, Boons: []string{}, Hexes: []string{}, Landscapes: []string{}, ActivatedProphecies: []string{}}
+	k := &Kingdom{Supply: map[string]*SupplyPile{}, Trash: map[string]int{}, EmptyPilesTo: 3, GameState: GameNotOver, OrderedQueues: map[string][]string{}, Boons: []string{}, Hexes: []string{}, Landscapes: []string{}, ActivatedProphecies: []string{}}
 	k.Initialize(numPlayers)
 	return k
 }
@@ -68,6 +75,9 @@ func (k *Kingdom) Initialize(numPlayers int) {
 	}
 	if k.ActivatedProphecies == nil {
 		k.ActivatedProphecies = []string{}
+	}
+	if k.OrderedQueues == nil {
+		k.OrderedQueues = map[string][]string{}
 	}
 	numVictoryCards := 8
 	if numPlayers > 2 {
@@ -267,6 +277,12 @@ func (k *Kingdom) Initialize(numPlayers int) {
 }
 
 func (k *Kingdom) RemoveFromSupply(cardID string, n int) bool {
+	// Ordered groups first: a queued card can only be removed from
+	// the front of its queue (see ordered.go). Queue membership wins
+	// over any stray Supply pile for the same ID.
+	if _, queued := k.orderedGroupOf(cardID); queued {
+		return k.removeFromQueue(cardID, n)
+	}
 	pile, ok := k.Supply[cardID]
 	if !ok || pile.Count < n {
 		return false

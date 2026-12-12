@@ -708,3 +708,144 @@ this is an inventory starting point, not exhaustive):
   gain-priority picks (e.g. Rising Sun `receive_tribute`) have **no**
   Wave-5 API — they stay heuristics or await a future named-card /
   gain-choice policy; do not force them into `ChooseMode`.
+
+## Ordered piles (Knights / Ruins / Loot / split piles)
+
+`internal/core/ordered.go`. Real Dominion groups several card IDs into
+one supply pile whose contents are ordered: only the top card (or, for
+split piles, the top segment) is buyable/gainable. The deferred note in
+`setup.go` is now implemented as an opt-in post-construction step —
+`NewKingdom` behaviour is unchanged (every card its own pile) until a
+caller opts in, so all pre-existing tests/callers are unaffected.
+
+### Model
+
+```go
+OrderedQueues map[string][]string `json:"ordered_queues"` // Kingdom field, supply.go
+// groupID -> queue; FRONT = index 0 = top = only buyable/gainable card
+```
+
+Queued groups have **no `Supply` entries** (Init removes the member
+piles); availability and stock come from the queue:
+
+```go
+func (k *Kingdom) InitOrderedPiles(rng *rand.Rand)  // build queues from surviving piles
+func (k *Kingdom) PileAvailable(id string) bool     // Supply Count>0, or queue front == id
+func (k *Kingdom) PileCountFor(id string) int       // Supply count, or copies of id left in its queue
+```
+
+`PileCount` (setup.go) is unchanged and reads `Supply` only — Baker/
+Importer setup checks in `RunGame` are unaffected (they are not queued
+cards). `PileCountFor` counts remaining copies anywhere in the queue
+(a buried card can have stock > 0 while unavailable); `PileAvailable`
+is the eligibility gate. Queue membership is static for the whole
+game and **wins over any stray Supply pile** for the same ID (e.g. the
+lazy pile recreation in `plunderGainLoot` when no queue exists, or
+manual test piles): a queued card is available only at the front.
+
+An emptied queue stays in the map as an empty slice (tombstone, not
+deleted — deliberate deviation, see below). Emptying a queue counts as
+exactly ONE empty pile toward the 3-pile end condition (decrement
+fires once, on the transition to empty; later removals fail the front
+check). Emptying only the top segment of a split pile does not count.
+
+### Group formation rules (`InitOrderedPiles`)
+
+A group forms only from piles **present in `Supply` at init time**,
+with real pile sizes regardless of auto-supply counts (10). Groups
+already present are skipped, so a second call is a no-op.
+
+| Group key | Members (present in Supply) | Queue | Shuffled |
+|---|---|---|---|
+| `"knights"` | every Knight pile (all `IsKnightCard` IDs) | 1 copy each (10) | yes |
+| `"ruins"` | every `RuinsPileIDs` pile | 10 copies each (50) | yes |
+| `"loot"` | every Plunder Loot pile (`plunderLootIDs`) | 2 copies each (30) | yes |
+| top card ID (`"catapult"`, `"encampment"`, `"gladiator"`, `"patrician"`, `"settlers"`) | BOTH halves of the split pair | `[top×5, bottom×5]` | no (fixed order) |
+
+Split pairs (top = cheaper card first, verified in
+`cards_empires.go`): catapult/rocks, encampment/plunder,
+gladiator/fortune, patrician/emporium, settlers/bustling_village.
+Note Empires `plunder` (the split bottom) is unrelated to the Loot
+queue. Shuffling uses the passed `rng` (Knights, then Ruins, then
+Loot, in that order); a nil `rng` keeps the deterministic base order
+(sorted IDs, copies grouped) — split queues are never shuffled. A
+split pile with only one half selected/in Supply stays a normal pile.
+
+Consequence of presence-based formation: kingdom *selection* still
+treats both split halves as separate selectable slots (both can be
+selected, using 2 of the 10 slots; a single half selected gets a
+normal 10-copy pile). Faithful one-slot selection is not modelled.
+
+### Removal and availability integration
+
+- `Kingdom.RemoveFromSupply` (supply.go): queued membership is checked
+  first — the card must be the queue front with at least `n`
+  *consecutive* front copies; those pop. Buried cards and over-runs
+  fail atomically. Non-queued IDs use the unchanged Supply path.
+  (Gladiator's self-trash from Supply now works through the queue:
+  it pops the front Gladiator, uncovering Fortune at 5.)
+- `Player.PurchasePhase` and `Player.chooseBuyUpToCost` (player.go):
+  `pile != nil && pile.Count > 0` replaced by `kingdom.PileAvailable(id)`.
+- `gainByExactCost` (mechanics.go) and the common pickers
+  `ChooseGainUpToCost` / `ChooseGainExactCost` (common.go, priority
+  phase + fallback): candidates are Supply IDs **union queue fronts**
+  (`Kingdom.candidateSupplyIDs`), gated by `PileAvailable`. A priority
+  entry naming a buried card (e.g. a specific non-front Knight)
+  simply never hits — strategies cannot choose which Knight/Ruin/Loot
+  is on top, matching the physical game.
+- `plunderGainLoot` (cards_plunder.go): when a `"loot"` queue exists
+  (including as an exhausted tombstone) it gains the front card and
+  never falls through to the legacy lazy per-type piles — that
+  fall-through is why tombstones are kept instead of deleting emptied
+  queues (deleting would resurrect a fresh 30-card lazy Loot pile
+  after the real one emptied). With no queue, legacy behaviour is
+  unchanged, including its empty-pile neutralization per Loot type.
+  `darkagesGainRuins` needs no change: its rotation tries every Ruins
+  ID, so it lands exactly the queue front(s).
+
+### Setup order in `RunGame`
+
+`RestrictToKingdom` → `InitOrderedPiles(rand.New(rand.NewSource(seed ^ 0x0dd0)))`
+→ `selectLandscapesForGame` (game.go). Restrict must run first: it
+keeps all Knight piles when a Knight is selected, Spoils+Ruins when a
+Looter is selected, and both split halves when both are selected, and
+Init then collapses whatever survived. `RestrictToKingdom` itself is
+unchanged. Note the Loot caveat: Restrict keeps Loot piles only when
+listed in selected/extras, so in a default `RunGame` no Loot queue
+forms and `plunderGainLoot`'s lazy piles apply as before; pass the
+Loot IDs in extras (or call Init on an unrestrict­ed kingdom) to get
+the grouped queue.
+
+### Known blind spots / caveats
+
+- **Strategy `CountInSupply` reads `k.Supply` directly**
+  (`internal/strategy/schema.go`) and therefore reads 0 for queued
+  cards (all Knights/Ruins/Loot and both split halves). Conditions on
+  those piles' stock are blind; use engine-side `PileCountFor` if a
+  future condition needs it. Accepted for now.
+- Card-file helpers that read `kingdom.Supply[id]` directly (several
+  `cards_*.go` gain pickers) do not see queue fronts; only the central
+  paths above were wired. Sweep those helpers onto `PileAvailable`/
+  `candidateSupplyIDs` opportunistically.
+- `emptyPileCount` (mechanics.go, per-empty-pile effects such as City)
+  counts Supply piles only; an emptied queue is deleted from Supply's
+  perspective and does not count there (it does count once toward the
+  3-pile game end via `EmptyPilesTo`).
+- **Divine Wind** (`risingsunDivineWind`) re-deals only `Supply` piles:
+  it does not clear or rebuild `OrderedQueues`, and it re-adds Knight
+  piles as individual Supply piles when the Knights slot is re-dealt.
+  Queue membership still wins in `PileAvailable`/`RemoveFromSupply`,
+  so a stale queue can shadow the re-dealt piles. Re-deal handling for
+  queues is deferred (needs a Divine Wind rework in cards_risingsun.go).
+- Young Witch's Bane remains unmodelled (see setup.go deferred note);
+  queues do not change that.
+- `selectLandscapesForGame`'s Omen/Attack supply scans read `Supply`
+  only, so a kingdom whose only Attack piles are the Knights queue may
+  get an extra Attack pile added for Approaching Army. Harmless but
+  noteworthy.
+
+Tests: `internal/core/ordered_test.go` (formation from full supply and
+from Restrict, front-only availability/gain for all four group kinds,
+split top-segment gating, empty-queue-counts-once, PurchasePhase and
+gain-picker integration, nil-rng determinism, idempotent re-init,
+no-init legacy behaviour, RunGame smoke on a Knights seed).

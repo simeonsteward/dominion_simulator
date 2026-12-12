@@ -86,8 +86,10 @@ func revealTopNCards(p *Player, n int) []string {
 
 func gainByExactCost(kingdom *Kingdom, cost int) string {
 	candidates := make([]string, 0)
-	for cardID, pile := range kingdom.Supply {
-		if pile.Count <= 0 {
+	// Supply pile IDs plus ordered-queue fronts (see ordered.go):
+	// only fronts of queued groups are gainable.
+	for _, cardID := range kingdom.candidateSupplyIDs() {
+		if !kingdom.PileAvailable(cardID) {
 			continue
 		}
 		card := MustCard(cardID)

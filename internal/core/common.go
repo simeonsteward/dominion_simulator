@@ -89,8 +89,7 @@ func gainPriorityHit(owner, opponent *Player, kingdom *Kingdom, maxCost int, opt
 		if !IsCard(id) {
 			continue
 		}
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 {
+		if !kingdom.PileAvailable(id) {
 			continue
 		}
 		if !gainEligible(MustCard(id), id, maxCost, opts) {
@@ -129,9 +128,9 @@ func ChooseGainUpToCost(owner, opponent *Player, kingdom *Kingdom, maxCost int, 
 	}
 	best := ""
 	bestCost := 0
-	for _, id := range SortedSupplyIDs(kingdom) {
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 || !IsCard(id) {
+	// Supply IDs plus ordered-queue fronts, sorted (see ordered.go).
+	for _, id := range kingdom.candidateSupplyIDs() {
+		if !kingdom.PileAvailable(id) || !IsCard(id) {
 			continue
 		}
 		card := MustCard(id)
@@ -201,8 +200,7 @@ func ChooseGainExactCost(owner, opponent *Player, kingdom *Kingdom, cost int, ac
 		return ""
 	}
 	eligible := func(id string) bool {
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 || !IsCard(id) {
+		if !kingdom.PileAvailable(id) || !IsCard(id) {
 			return false
 		}
 		card := MustCard(id)
@@ -222,7 +220,8 @@ func ChooseGainExactCost(owner, opponent *Player, kingdom *Kingdom, cost int, ac
 			}
 		}
 	}
-	for _, id := range SortedSupplyIDs(kingdom) {
+	// Supply IDs plus ordered-queue fronts, sorted (see ordered.go).
+	for _, id := range kingdom.candidateSupplyIDs() {
 		if eligible(id) {
 			return id
 		}

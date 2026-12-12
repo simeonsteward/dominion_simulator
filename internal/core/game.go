@@ -32,6 +32,10 @@ func RunGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorit
 	// buy/gain paths require a non-empty supply pile.
 	selected := SelectKingdomForSeed(seed, nil, 10)
 	kingdom.RestrictToKingdom(selected, nil)
+	// Collapse ordered groups (Knights/Ruins/Loot/split piles) next,
+	// before landscapes (see ordered.go): Restrict kept the individual
+	// member piles, this builds the queues from them.
+	kingdom.InitOrderedPiles(rand.New(rand.NewSource(seed ^ 0x0dd0)))
 	selectLandscapesForGame(kingdom, seed)
 	rng1 := rand.New(rand.NewSource(seed + 1))
 	rng2 := rand.New(rand.NewSource(seed + 2))
