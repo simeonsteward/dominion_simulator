@@ -419,4 +419,3 @@ func alchemyBestTreasureInPlay(p *Player) int {
 	}
 	return best
 }
-
