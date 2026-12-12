@@ -1053,3 +1053,328 @@ stays a normal single pile without its top.
   are updated to point at the implementations; Knights/Ruins/Loot
   queue notes there predate `ordered.go` and are superseded by the
   Ordered piles section above.
+
+## Wave 6 — Traits, WatchDiscard/WatchPlay, Capitalism, Fleet, States
+
+Shared files only (`card.go`, `player.go`, `supply.go`, `game.go`,
+`observers.go`, `mechanics.go`, `landscapes.go`, plus the two
+one-line exclusions the spec's own items require: `types.go`
+`CardTypeTrait`, `common.go` gain pickers, and `setup.go`
+`KingdomPileIDs` landscape exclusion). No `cards_*.go`, strategy, or
+cmd edits. Tests: `internal/core/wave6_test.go`.
+
+### Traits (Plunder)
+
+Trait cards are landscape-like setup cards registered by the plug-in
+pass with the new `CardTypeTrait` (`types.go`: `CardTypeTrait =
+"Trait"`). They are **not** Kingdom cards, never bought/gained, and
+never enter `Kingdom.Landscapes`: `Kingdom.Initialize` (supply.go)
+and `KingdomPileIDs` (setup.go) both skip Trait-typed cards, so they
+get no supply pile and no selection slot. The attachment for a game
+is recorded on the kingdom:
+
+```go
+Traits map[string]string `json:"traits"` // Kingdom field, pileID -> traitID
+
+func (k *Kingdom) TraitOf(pileID string) (string, bool) // normalized lookup
+func (k *Kingdom) EffectiveCost(cardID string) int     // printed Cost + trait mod
+```
+
+New `Card` fields live on the **trait** card, not the pile card:
+
+```go
+TraitCostMod    int // added to the coin cost of the pile this trait is on
+TraitGainEffect func(owner, opponent *Player, kingdom *Kingdom, gainedID string)
+TraitBuyEffect  func(owner, opponent *Player, kingdom *Kingdom, boughtID string)
+```
+
+**Cost semantics.** `EffectiveCost` = printed `Cost` +
+`TraitCostMod` of the pile's trait, clamped at ≥0 (wiki Cheap FAQ:
+"Costs can't go below [0]"). No trait (or an unregistered trait ID)
+means the printed cost; an unknown card ID returns 0; a nil kingdom
+returns the printed cost. The modifier applies to the **coin cost
+only** — `PotionCost`/`DebtCost` are never adjusted (Cheap FAQ: "It
+doesn't reduce non-[] like [P] and [D]"), and setup-time cost uses
+(Young Witch's Bane $2/$3 pick) still read printed `Cost` — traits
+are assigned after Bane selection anyway (Cheap FAQ: "does not apply
+during setup").
+
+Wired cost paths (all compare against `EffectiveCost` instead of raw
+`Cost`; identical behaviour with no traits attached):
+
+- `PurchasePhase` card buys: `cost = max(0, EffectiveCost(id) -
+  p.CostReduction)`, potion/debt untouched.
+- `chooseBuyUpToCost` (player.go), `ChooseGainUpToCost`
+  (common.go; priority phase **and** highest/lowest fallback ranking),
+  `ChooseGainExactCost` (common.go), `gainByExactCost` (mechanics.go).
+- **Not** wired: cost arithmetic inside `cards_*.go` effects that
+  read printed `Cost` directly (e.g. "trash a card, gain one costing
+  $X more" limits computed from the trashed card's printed cost).
+  The central pickers honour traits; local limit computations remain
+  printed-cost based. Plug-in sweep item, not a silent gap.
+
+**Firing.** `fireTraitGain`/`fireTraitBuy` (supply.go) follow the
+`fireOnGain`/`fireOnBuy` pattern in hooks.go: `hookDepth`-guarded
+(nested trait/on/watch firings suppressed while any such hook runs;
+the gain/buy itself still lands), unregistered trait / nil effect
+fires nothing.
+
+- `TraitGainEffect`: from `gainInternal` and `GainToHand`/
+  `GainToTopDeck`/`GainToExile`, after `OnGainEffect` and
+  `WatchGainEffect`, **once per gained copy** (like `OnGainEffect`;
+  Rich gaining 2 copies gains 2 Silvers). `opponent` is nil on the
+  standalone Gain* paths, real on buys.
+- `TraitBuyEffect`: from `PurchasePhase`, after `OnBuyEffect` and
+  `WatchBuyEffect`, once per buy. A buy therefore fires both
+  TraitGain (via its gain) and TraitBuy — distinct events. Note for
+  the plug-in: none of the 15 current Plunder traits is buy-triggered
+  by its printed text in the wiki cache (Pious is gain-triggered);
+  `TraitBuyEffect` is spec'd API for completeness/future traits.
+
+**Assignment** (`selectTraitsForGame(k, seed)` in game.go; RunGame
+order: `RestrictToKingdom` → Bane → `InitOrderedPiles` →
+**selectTraitsForGame** → `selectLandscapesForGame`).
+
+> Deviation from the Wave-6 spec's fallback assignment
+> (trait-per-pile): the wiki cache **was** available
+> (`.wiki-cache/modules/Module_Trait.txt` — singular, not
+> `Module_Traits.txt`; FAQ verified). The wiki rule is: "pick a
+> random Treasure or Action from the dealt-out Kingdom cards... do
+> not put two Traits on the same pile", traits only on Kingdom cards
+> (not Silver/Ruins), and preparation recommends at most 2 landscape
+> cards (Events+Traits+Landmarks+Projects+Ways) per game. Assigning
+> one trait to every pile (the fallback) would put all 15 traits in
+> play in every game; instead this engine attaches **at most 2**,
+> each on a distinct eligible pile (this engine already forces
+> landscapes into every game — see `selectLandscapesForGame`).
+
+- Pool: every registered `CardTypeTrait` card (sorted), shuffled
+  seeded `seed^0x7a17`. None registered yet → no-op.
+- Piles: distinct IDs available at setup (`candidateSupplyIDs` =
+  Supply keys ∪ ordered-queue fronts) minus Basics
+  (copper/silver/gold/platinum/estate/duchy/province/colony/curse),
+  potion, the Bane pile, `NonSupplyPileIDs`, and Ruins/Shelter/Loot
+  cards, keeping only Action-or-Treasure cards. Piles are shuffled
+  with the same RNG stream (after the trait shuffle) and paired in
+  order; deterministic per seed. Calling it on an already-traited
+  kingdom is a no-op.
+- Split piles: the trait is recorded under **both** halves (wiki:
+  "A Trait on a split pile affects all of those different cards"),
+  so the bottom half carries it from the start — the spec's
+  "top-only" simplification was not needed.
+- Shuffled queues (Knights): only the setup-time front card ID can
+  be traited (Ruins/Loot fronts are excluded); the trait then applies
+  to that one Knight only. Documented approximation.
+
+### WatchDiscard + WatchPlay (observer hooks)
+
+Two new `Card` fields, dispatched by `fireWatchDiscard` /
+`fireWatchPlay` in observers.go through the shared `fireWatch`
+machinery (same zones — `CardsInPlay`, `DurationMat`, `TavernMat`,
+sorted `Hand`, owned `Projects`, for both players when the path knows
+both; shared-landscape `owner == other == actor` rule; dedup once per
+unique watched ID per watcher per event; candidates snapshotted;
+shared `hookDepth` guard):
+
+```go
+WatchDiscardEffect func(owner, other *Player, kingdom *Kingdom, discardedID string)
+WatchPlayEffect    func(owner, other *Player, kingdom *Kingdom, playedID string)
+```
+
+- **WatchDiscard** fires from `discardCardFromHand` (after
+  `OnDiscardEffect`, once per discard call — so `discardDownTo` and
+  `DiscardJunkUpTo` fire per discarded card) and from `DiscardHand`
+  (once per distinct card ID in the discarded hand). `DiscardHand`
+  has no opponent parameter, so only the actor's zones are scanned
+  there, and its kingdom is `p.lastKingdom` (nil outside Turn-driven
+  play → dispatches nothing, like all nil-kingdom watch paths).
+  Cleanup's automatic discard does not fire it. It fires **after**
+  the copies are in the discard pile: a Trader-style replacement
+  ("gain Silvers *instead*") cannot be expressed post-hoc — Trader
+  remains a `WatchGainEffect` exchange (see checklist).
+- **WatchPlay** fires from `PlayActionFromHand` and shadow-from-deck
+  plays via the shared `noteActionPlayed` helper, in this exact
+  order: (1) set `Player.FirstActionPlayedID` if still empty,
+  (2) fire watchers, (3) `CallReserve("after_action")`. At fire time
+  the played card is already in `CardsInPlay` (self-watches on the
+  played card work, e.g. Inspiring/Reckless traits), and a `Projects`
+  watcher (Citadel) sees the updated `FirstActionPlayedID`. Night
+  plays (`PlayNightFromHand`) and Capitalism buy-phase plays do
+  **not** fire it and do not set `FirstActionPlayedID` (documented
+  deviation from the real Citadel FAQ, which counts a Capitalism
+  first play; revisit only if the plug-in wants it).
+
+`FirstActionPlayedID string` (Player) is reset at `Turn` start and
+in cleanup (step 5). **Citadel replay guidance:** the watcher should
+replay by invoking the played card's `PlayAction` directly, guarded
+by `playedID == owner.FirstActionPlayedID` plus its own once-flag —
+not via `PlayActionFromHand` (which would consume an Action and
+recurse into watchers). Duration replays (a second `DurationMat`
+entry) are the played card's own plug-in concern.
+
+### Capitalism
+
+New `Card.HasCoinInText bool` — set by the plug-in per card from the
+wiki module text (the Capitalism FAQ: "a card must have a +[]
+amount in its text, not just a [] amount").
+
+`PlayTreasures` now: (1) plays normal treasures by priority as
+before (now nil-`Priorities`-guarded — previously a nil Priorities
+panicked here); (2) if `p.HasProject("capitalism")`, plays every
+Action card in hand with `HasCoinInText` **as a Treasure**:
+alphabetical by card ID (`SortedHandIDs` snapshot taken at loop
+start), every copy, via `playAsTreasure(cardID, n, opponent,
+kingdom)`. `playAsTreasure` bypasses the Treasure-type check,
+requires `HasCoinInText` + the project + an Action card that is not
+already a Treasure, invokes `PlayAction` once per copy (the printed
++$ comes from the card's normal play effect — real Capitalism plays
+the card), then moves hand → `CardsInPlay`. No Action is consumed,
+no treasure-coin bonus beyond the effect, no WatchPlay /
+`FirstActionPlayedID` bookkeeping, and Envious (below) does not
+apply (these are not Silver/Gold plays). Cards drawn into hand by an
+earlier Capitalism play are not in the snapshot and wait. Real
+Capitalism also makes those cards Treasures for *other* interactions
+(Treasurer trashing your Improve, etc.) — not modelled; the
+buy-phase play path above is the engine support.
+
+### Fleet
+
+`RunGame`: when the main loop ends with `GameState == GameOver`
+(normal end conditions, not the 1000-turn safeguard), before the VP
+comparison each `fleet` owner takes one extra turn. Order and
+eligibility come from the extracted helper:
+
+```go
+func fleetExtraTurns(p1, p2, justMoved *Player, fleeted map[*Player]bool) []*Player
+```
+
+Candidates are ordered `[player who did NOT just move, just-moved]`
+(wiki FAQ: "extra turns go in order starting with the next player
+after the one that just took a turn"), filtered by
+`HasProject("fleet") && !fleeted[p]`. The taker list is snapshotted
+once, before any Fleet turn (buying Fleet during a Fleet turn earns
+no Fleet turn — wiki FAQ). Each taker plays their ordinary
+`Turn(other, kingdom)`; a pending `SkipNextTurn` consumes (drops)
+that Fleet turn; `ExtraTurns` granted during a Fleet turn are taken
+immediately after it via `consumeExtraTurn` (FAQ: other extra turns
+can happen in-between). `GameState` changes during Fleet turns are
+ignored — the game is over and VP decides. Pre-existing behaviour
+kept: an `ExtraTurns` queued on the game-ending turn itself is
+dropped by the loop's GameOver break before `consumeExtraTurn` is
+consulted (unchanged by this wave).
+
+### Nocturne states
+
+New `Player` fields `Deluded`, `Envious`, `Miserable`,
+`TwiceMiserable`, `LostInTheWoods bool`, plus a setter for plug-in
+Hex/state effects:
+
+```go
+func (p *Player) GainState(stateID string) // "deluded" | "envious" | "miserable" | "twice_miserable" | "lost_in_the_woods"
+```
+
+`GainState` semantics: Deluded/Envious/LostInTheWoods set their flag
+independently (a player can hold several states at once; gaining one
+never clears another). Misery: gaining `miserable` while already
+Miserable upgrades to Twice Miserable (both flags set; "twice_miserable"
+sets both directly). Unknown IDs / nil player: no-op. *Clearing* a
+state is the plug-in's job (set fields directly).
+
+Engine read sites (core only reads; plug-in effects set via GainState
+or fields):
+
+| State | Read site | Effect |
+|---|---|---|
+| Deluded | `cleanup` step 5 | Draw 3 instead of 5. Persists across turns until replaced by a plug-in effect. |
+| Envious | `playTreasureFromHand` | −$1 per Silver/Gold copy played (floored at $0 coins). Copper/Platinum/Capital/… unaffected. Capitalism Action plays unaffected. |
+| Miserable | `VP()` | −2 VP. |
+| TwiceMiserable | `VP()` | −4 VP (supersedes the −2, does not stack; applies even if `Miserable` itself is false). |
+| LostInTheWoods | — | No core read site this wave. Fool's plug-in effects check `owner.LostInTheWoods` directly (e.g. its draw-to-3 on the *next* turn is Fool's own effect, approximated by the card file). |
+
+### Per-player landmark tokens
+
+```go
+LandmarkTokens map[string]int // Player field, landmarkID -> count (nil = none)
+func AddLandmarkToken(p *Player, id string, n int) // lazy init, normalized ID, floors at 0
+func LandmarkTokenCount(p *Player, id string) int  // 0 for nil player / unknown
+```
+
+For landmark pools (Aqueduct pattern): plug-in `WatchGain`/`WatchBuy`
+watchers (or `LandmarkScore`) add here on events and read counts at
+scoring. Negative adds floor at 0 (reaching 0 deletes the entry).
+
+### Tests
+
+`internal/core/wave6_test.go`: trait cost in PurchasePhase +
+`CostReduction` interplay and clamping; `chooseBuyUpToCost` /
+`ChooseGainUpToCost` / `ChooseGainExactCost` / `gainByExactCost`
+effective-cost matching; TraitGain (per copy, order, nil-opponent
+standalone) and TraitBuy firing; seeded assignment determinism
+(identical maps for identical seeds, exactly 2 distinct traits, no
+basics/Ruins/Loot traited, no trait supply piles, re-assignment
+no-op); WatchDiscard (opponent hand watcher + dedup, DiscardHand per
+distinct ID); WatchPlay + `FirstActionPlayedID` set-once +
+Citadel-style replay counting (hand and shadow plays, cleanup
+reset); Capitalism (project gate, no Action cost, `playAsTreasure`
+guards, nil Priorities); `fleetExtraTurns` ordering/filtering (the
+RunGame path itself is a smoke: players built inside RunGame cannot
+own Fleet pre-game in tests); states (Deluded draw 3, Envious
+Silver/Gold/Copper, VP misery tiers, GainState transitions); landmark
+token add/count/floor/nil safety. Full suite + `go vet` pass.
+
+### Plug-in checklist (next pass — no core changes needed for most)
+
+- **Trait registration** (`cards_plunder.go`): register the 15
+  traits (Cheap, Cursed, Fated, Fawning, Friendly, Hasty, Inherited,
+  Inspiring, Nearby, Patient, Pious, Reckless, Rich, Shy, Tireless)
+  with `CardTypeTrait` only (no supply pile — engine skips them),
+  `TraitCostMod`/`TraitGainEffect`/`TraitBuyEffect` per wiki module
+  text. Cheap: `TraitCostMod: -1`. Gain-triggered (set
+  `TraitGainEffect`, remembering it fires per copy and is
+  hookDepth-guarded — nested gains inside it land but their
+  trait/on-gain hooks are suppressed): Cursed (+Loot+Curse), Hasty,
+  Nearby (+1 Buy), Pious (may trash a hand card — gate with
+  `MayDo`), Rich (+Silver). TraitBuyEffect: no current trait needs
+  it (texts verified).
+- **Traits needing non-gain hooks** (documented patterns/gaps):
+  Fawning — implement as `WatchGainEffect` on Province checking
+  `TraitOf` values for the fawning trait, then gain that pile
+  (trigger is gaining a Province, not the traited pile). Inspiring /
+  Reckless — self `WatchPlayEffect` on the traited pile's cards
+  (check `TraitOf(playedID)`), incl. Reckless discard-from-play
+  return via those cards' `CleanupEffect` checking the trait.
+  Tireless — `CleanupEffect` on traited cards (move the copy out of
+  play to SetAside/deck-bottom; note cleanup draws after effects).
+  Fated (shuffle), Friendly/Patient (cleanup-start hand),
+  Shy (turn-start hand), Inherited (setup replacement): **no engine
+  dispatch exists** — these need a future wave's hook (trait-shuffle
+  step, cleanup-hand step, turn-start-hand step, setup hook) or a
+  documented approximation in the card file; do not fake them
+  silently.
+- **Trader**: keep/implement as `WatchGainEffect` exchange
+  (post-hoc: return the gained copy to its pile — normal piles only;
+  a queued front's pile cannot be un-popped cleanly, so skip the
+  exchange for ordered-queue fronts). `WatchDiscardEffect` does not
+  express Trader (discard already happened).
+- **Citadel**: project card sets `WatchPlayEffect` replaying via
+  direct `PlayAction` re-invocation when
+  `playedID == owner.FirstActionPlayedID` (own once-flag per turn;
+  engine resets FirstActionPlayedID each Turn/cleanup). Note the
+  Capitalism-first-play deviation above.
+- **Capitalism**: set `HasCoinInText` per Action card from its wiki
+  text (+$ in text only, not bare $). No other wiring — `PlayTreasures`
+  handles play order/copies. (Cards that are already Treasures keep
+  the normal treasure path.)
+- **Fleet**: nothing in card files beyond registering the project
+  (engine RunGame flow above). Verify strategy buys it when wanted.
+- **Fool / Hexes / states**: Doom/Hex effects call
+  `opponent.GainState("deluded"|"envious"|"miserable"|...)`; Fool's
+  effects check `LostInTheWoods` directly (turn-start draw-to-3 for
+  a LostInTheWoods holder is Fool's own plug-in logic).
+- **Landmark pools** (Aqueduct etc.): watchers call
+  `AddLandmarkToken(owner, "<landmark_id>", ±n)`; `LandmarkScore`
+  reads `LandmarkTokenCount`.
+- **Cost sweep (optional)**: card-file effects computing gain limits
+  from printed `Cost` (trash-X-gain-X+n) still ignore trait mods;
+  sweep them onto `kingdom.EffectiveCost(tra)` opportunistically if
+  faithful trait pricing is wanted there.

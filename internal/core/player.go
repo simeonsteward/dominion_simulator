@@ -109,7 +109,32 @@ type Player struct {
 	// AdvanceSun. Tokens are not spent or reset when a prophecy
 	// activates; plug-in prophecies encode their own conditions via
 	// SunCost thresholds.
-	SunTokens       int
+	SunTokens int
+	// FirstActionPlayedID (Wave 6) is the ID of the first Action card
+	// played this turn via PlayActionFromHand (or a shadow-from-deck
+	// play), or "" before any such play. It is set BEFORE WatchPlay
+	// watchers fire (Citadel pattern: the watcher checks whether the
+	// just-played card is the first action) and reset at Turn start
+	// and in cleanup. Night plays and Capitalism buy-phase plays do
+	// not set it (see WatchPlayEffect in card.go).
+	FirstActionPlayedID string
+	// Nocturne State flags (Wave 6): Deluded/Envious are independent
+	// state-things a player can hold simultaneously (set them via
+	// GainState); Miserable/TwiceMiserable are the misery states
+	// (TwiceMiserable implies Miserable semantics — VP prefers the
+	// Twice penalty); LostInTheWoods is only read by plug-in effects
+	// (Fool) this wave. Engine read sites: Deluded shortens the
+	// cleanup draw to 3, Envious discounts Silver/Gold treasure plays
+	// by $1 per copy, Miserable/TwiceMiserable subtract VP in VP().
+	Deluded        bool
+	Envious        bool
+	Miserable      bool
+	TwiceMiserable bool
+	LostInTheWoods bool
+	// LandmarkTokens (Wave 6) holds this player's per-landmark token
+	// counts (landmark ID -> count), lazily initialized by
+	// AddLandmarkToken (see landscapes.go). Nil means no tokens.
+	LandmarkTokens  map[string]int
 	CostReduction   int
 	NextTurnCards   int
 	NextTurnActions int
@@ -199,6 +224,9 @@ func (p *Player) gainInternal(k *Kingdom, cardID string, n int, opponent *Player
 	// OnGainEffect (once per unique watcher per gain call; see
 	// observers.go). Suppressed while a hook is firing (hookDepth).
 	fireWatchGain(k, p, opponent, cardID)
+	// Wave 6: the gained pile's trait (if any) fires last, once per
+	// gained copy, guarded like the other hooks (see supply.go).
+	fireTraitGain(k, p, opponent, cardID, n)
 	return true
 }
 
@@ -307,12 +335,21 @@ func (p *Player) cleanup(opponent *Player, kingdom *Kingdom) {
 		p.Discard = append(p.Discard, cardID)
 	}
 	p.CardsInPlay = retained
-	p.Draw(5)
+	// Wave 6 (Deluded state): a Deluded player draws only 3 cards in
+	// cleanup instead of 5. The state itself persists until a plug-in
+	// effect replaces it (core only reads the flag here).
+	drawCount := 5
+	if p.Deluded {
+		drawCount = 3
+	}
+	p.Draw(drawCount)
 	p.Actions = 1
 	p.Buys = 1
 	p.Coins = 0
 	p.MerchantBonus = 0
 	p.CostReduction = 0
+	// Wave 6: first-action tracking belongs to the ending turn.
+	p.FirstActionPlayedID = ""
 	// The no-buy flag applies to the turn that just ended.
 	p.NoBuyThisTurn = false
 }
@@ -338,6 +375,17 @@ func (p *Player) playTreasureFromHand(cardID string, n int, opponent *Player, ki
 		p.Coins += p.MerchantBonus
 		p.MerchantBonus = 0
 	}
+	// Wave 6 (Envious state): each Silver/Gold copy played gives $1
+	// less (floor $0 total coins, never negative from this alone).
+	// Other treasures (Copper, Platinum, Capital, ...) are unaffected.
+	// Applies in playTreasureFromHand only — Capitalism plays of
+	// Action cards are not Silver/Gold plays.
+	if p.Envious && n > 0 && (cardID == "silver" || cardID == "gold") {
+		p.Coins -= n
+		if p.Coins < 0 {
+			p.Coins = 0
+		}
+	}
 	p.Hand[cardID] -= n
 	for i := 0; i < n; i++ {
 		p.CardsInPlay = append(p.CardsInPlay, cardID)
@@ -356,9 +404,30 @@ func (p *Player) PlayActionFromHand(cardID string, opponent *Player, kingdom *Ki
 	p.Actions--
 	p.Hand[cardID]--
 	p.CardsInPlay = append(p.CardsInPlay, cardID)
+	// Wave 6: record the first action, fire play watchers, then the
+	// reserve step (see noteActionPlayed). Watchers include the
+	// owner's Projects zone (Citadel) and see the updated
+	// FirstActionPlayedID.
+	p.noteActionPlayed(cardID, opponent, kingdom)
 	// Reserve cards on the Tavern mat may trigger after any action play.
 	p.CallReserve("after_action", opponent, kingdom)
 	return true
+}
+
+// noteActionPlayed is the Wave-6 post-play bookkeeping shared by
+// PlayActionFromHand and shadow-from-deck plays, in this order:
+//  1. if no action has been recorded yet this turn, record cardID in
+//     FirstActionPlayedID (before watchers fire, so a watcher such as
+//     Citadel can tell this play is the turn's first);
+//  2. fire WatchPlay watchers (observers.go; hookDepth-guarded).
+//
+// The caller then runs CallReserve("after_action"). Night plays and
+// Capitalism buy-phase plays deliberately do not call this.
+func (p *Player) noteActionPlayed(cardID string, opponent *Player, kingdom *Kingdom) {
+	if p.FirstActionPlayedID == "" {
+		p.FirstActionPlayedID = cardID
+	}
+	fireWatchPlay(kingdom, p, opponent, cardID)
 }
 
 func (p *Player) ActionPhase(opponent *Player, kingdom *Kingdom) {
@@ -417,6 +486,9 @@ func (p *Player) tryPlayShadowFromDeck(opponent *Player, kingdom *Kingdom) bool 
 	if card.PlayAction != nil {
 		card.PlayAction(p, opponent, kingdom)
 	}
+	// Wave 6: a shadow play is an Action-phase play like any other:
+	// record/fire play watchers exactly as PlayActionFromHand does.
+	p.noteActionPlayed(top, opponent, kingdom)
 	p.CallReserve("after_action", opponent, kingdom)
 	return true
 }
@@ -492,11 +564,71 @@ func (p *Player) NightPhase(opponent *Player, kingdom *Kingdom) {
 	}
 }
 
+// playAsTreasure plays n copies of cardID "as a Treasure" for the
+// Capitalism project (Wave 6): it bypasses the Treasure-type check in
+// playTreasureFromHand, moves the copies hand -> in play, and invokes
+// the card's PlayAction once per copy (that effect is where the
+// printed +$ comes from; there is no extra treasure-coin bonus, and
+// no Action is consumed). It requires HasCoinInText and an owned
+// "capitalism" project, an Action card that is not already a
+// Treasure, and n copies in hand; otherwise it returns false without
+// mutating anything. Capitalism plays do not fire WatchPlay watchers
+// and do not set FirstActionPlayedID (they are buy-phase plays, not
+// Action-phase plays; see docs/mechanics-hooks.md Wave 6).
+func (p *Player) playAsTreasure(cardID string, n int, opponent *Player, kingdom *Kingdom) bool {
+	if p == nil || n <= 0 || !IsCard(cardID) {
+		return false
+	}
+	card := MustCard(cardID)
+	if !card.HasCoinInText || card.HasType(CardTypeTreasure) || !card.HasType(CardTypeAction) {
+		return false
+	}
+	if !p.HasProject("capitalism") || p.Hand[cardID] < n {
+		return false
+	}
+	for i := 0; i < n; i++ {
+		if card.PlayAction != nil {
+			card.PlayAction(p, opponent, kingdom)
+		}
+	}
+	p.Hand[cardID] -= n
+	for i := 0; i < n; i++ {
+		p.CardsInPlay = append(p.CardsInPlay, cardID)
+	}
+	return true
+}
+
 func (p *Player) PlayTreasures(opponent *Player, kingdom *Kingdom) {
-	for _, priority := range p.Priorities.TreasurePlayPriority {
-		n := p.Hand[priority.CardID]
-		if n > 0 && priority.Condition(p, opponent, kingdom) {
-			_ = p.playTreasureFromHand(priority.CardID, n, opponent, kingdom)
+	// Nil-Priorities guard (Wave 6): the treasure-priority loop needs
+	// priorities, but the Capitalism step below only needs
+	// HasProject/HasCoinInText, so a nil-Priorities player can still
+	// play Capitalism actions instead of panicking.
+	if p.Priorities != nil {
+		for _, priority := range p.Priorities.TreasurePlayPriority {
+			n := p.Hand[priority.CardID]
+			if n > 0 && priority.Condition(p, opponent, kingdom) {
+				_ = p.playTreasureFromHand(priority.CardID, n, opponent, kingdom)
+			}
+		}
+	}
+	// Wave 6 (Capitalism project): after the normal treasures, play
+	// every Action card in hand whose text has a +$ amount
+	// (HasCoinInText) as a Treasure, alphabetically by card ID
+	// (SortedHandIDs over a snapshot), every copy, at no Action cost.
+	// Cards drawn into hand by an earlier Capitalism play are not in
+	// the snapshot and wait for the next buy phase.
+	if p.HasProject("capitalism") {
+		for _, cardID := range SortedHandIDs(p) {
+			if !IsCard(cardID) {
+				continue
+			}
+			card := MustCard(cardID)
+			if !card.HasCoinInText || card.HasType(CardTypeTreasure) || !card.HasType(CardTypeAction) {
+				continue
+			}
+			if n := p.Hand[cardID]; n > 0 {
+				_ = p.playAsTreasure(cardID, n, opponent, kingdom)
+			}
 		}
 	}
 }
@@ -555,7 +687,10 @@ func (p *Player) PurchasePhase(opponent *Player, kingdom *Kingdom) {
 		purchased := false
 		for _, priority := range p.Priorities.BuyPriority {
 			card := MustCard(priority.CardID)
-			cost := card.Cost - p.CostReduction
+			// Wave 6: trait-adjusted cost first, then the player's
+			// CostReduction, floored at 0. Potion/Debt costs below are
+			// untouched by traits (coin cost only).
+			cost := kingdom.EffectiveCost(priority.CardID) - p.CostReduction
 			if cost < 0 {
 				cost = 0
 			}
@@ -592,6 +727,10 @@ func (p *Player) PurchasePhase(opponent *Player, kingdom *Kingdom) {
 				// Wave 3: buy watchers fire after OnBuyEffect (the gain
 				// watcher already fired inside gainInternal above).
 				fireWatchBuy(kingdom, p, opponent, priority.CardID)
+				// Wave 6: the bought pile's trait (if any) fires
+				// alongside OnBuyEffect, after it and the buy watchers.
+				// (TraitGainEffect already fired inside gainInternal.)
+				fireTraitBuy(kingdom, p, opponent, priority.CardID)
 				purchased = true
 				break
 			}
@@ -727,6 +866,9 @@ func (p *Player) discardCardFromHand(cardID string, n int, opponent *Player, kin
 		p.Discard = append(p.Discard, cardID)
 	}
 	fireOnDiscard(kingdom, p, opponent, cardID, n)
+	// Wave 6: discard watchers fire after OnDiscardEffect (once per
+	// discard call, like the other watchers; see observers.go).
+	fireWatchDiscard(kingdom, p, opponent, cardID)
 	return true
 }
 
@@ -743,6 +885,7 @@ func (p *Player) GainToHand(k *Kingdom, cardID string, n int) bool {
 	// Wave 3: standalone path has no opponent, so only the gainer's own
 	// zones are scanned as watchers (other == owner; see observers.go).
 	fireWatchGain(k, p, nil, cardID)
+	fireTraitGain(k, p, nil, cardID, n)
 	return true
 }
 
@@ -757,6 +900,7 @@ func (p *Player) GainToTopDeck(k *Kingdom, cardID string, n int) bool {
 	}
 	fireOnGain(k, p, nil, cardID, n)
 	fireWatchGain(k, p, nil, cardID)
+	fireTraitGain(k, p, nil, cardID, n)
 	return true
 }
 
@@ -816,6 +960,7 @@ func (p *Player) GainToExile(k *Kingdom, cardID string, n int) bool {
 	}
 	fireOnGain(k, p, nil, cardID, n)
 	fireWatchGain(k, p, nil, cardID)
+	fireTraitGain(k, p, nil, cardID, n)
 	return true
 }
 
@@ -853,6 +998,12 @@ func (p *Player) DiscardHand() {
 			p.Discard = append(p.Discard, cardID)
 		}
 		fireOnDiscard(nil, p, nil, cardID, n)
+		// Wave 6: discard watchers fire once per distinct card ID
+		// (one watch event per ID, like the other watchers). This
+		// helper has no opponent, so only p's own zones are scanned;
+		// the kingdom is lastKingdom (recorded at Turn start, nil
+		// outside Turn-driven play — nil dispatches nothing).
+		fireWatchDiscard(p.lastKingdom, p, nil, cardID)
 	}
 }
 
@@ -905,7 +1056,10 @@ func (p *Player) chooseTrashFromHand(opponent *Player, kingdom *Kingdom, benefic
 func (p *Player) chooseBuyUpToCost(opponent *Player, kingdom *Kingdom, maxCost int, treasureOnly bool) string {
 	for _, priority := range p.Priorities.BuyPriority {
 		card := MustCard(priority.CardID)
-		if !kingdom.PileAvailable(priority.CardID) || card.Cost > maxCost {
+		// Wave 6: "up to cost" compares against the trait-adjusted
+		// EffectiveCost, like PurchasePhase (gaining is not buying, so
+		// no CostReduction is applied here — as before).
+		if !kingdom.PileAvailable(priority.CardID) || kingdom.EffectiveCost(priority.CardID) > maxCost {
 			continue
 		}
 		// Gaining a card is not buying it: effects that gain up to a cost
@@ -943,6 +1097,9 @@ func (p *Player) Turn(opponent *Player, kingdom *Kingdom) {
 	// OnShuffleEffects (see shuffle / fireOnShuffleProjectEffects).
 	p.lastKingdom = kingdom
 	p.TurnNumber++
+	// Wave 6: first-action tracking resets at Turn start as a safety
+	// net (cleanup already cleared it at the end of the last turn).
+	p.FirstActionPlayedID = ""
 	if p.NextTurnCards > 0 {
 		p.Draw(p.NextTurnCards)
 		p.NextTurnCards = 0
@@ -990,7 +1147,53 @@ func (p *Player) VP() int {
 			total += card.Points(p) * qty
 		}
 	}
+	// Wave 6 (Miserable / Twice Miserable states): -$2 VP, or -$4 VP
+	// once Twice Miserable (the Twice penalty supersedes, it does not
+	// stack with the single penalty).
+	if p.TwiceMiserable {
+		total -= 4
+	} else if p.Miserable {
+		total -= 2
+	}
 	return total
+}
+
+// GainState gives p the named Nocturne State (Wave 6) by setting its
+// flag. State IDs are matched case-insensitively:
+//
+//   - "deluded"          sets Deluded
+//   - "envious"          sets Envious
+//   - "miserable"        sets Miserable; gaining it while already
+//     Miserable instead upgrades to Twice Miserable (both flags set;
+//     VP() applies only the -$4)
+//   - "twice_miserable"  sets both Miserable and TwiceMiserable
+//   - "lost_in_the_woods" sets LostInTheWoods
+//
+// States are independent: gaining one never clears another (a player
+// can be Deluded and Envious at once), except that misery upgrades as
+// above. Unknown IDs and a nil player are no-ops. Clearing/replacing
+// a state (e.g. when a Hex's effect ends) is the plug-in's job: set
+// the fields directly.
+func (p *Player) GainState(stateID string) {
+	if p == nil {
+		return
+	}
+	switch normalizeSetupID(stateID) {
+	case "deluded":
+		p.Deluded = true
+	case "envious":
+		p.Envious = true
+	case "miserable":
+		if p.Miserable {
+			p.TwiceMiserable = true
+		}
+		p.Miserable = true
+	case "twice_miserable":
+		p.Miserable = true
+		p.TwiceMiserable = true
+	case "lost_in_the_woods":
+		p.LostInTheWoods = true
+	}
 }
 
 // HasProject reports whether p owns the project with the given ID

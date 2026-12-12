@@ -29,6 +29,7 @@ const (
 	CardTypeLandmark  CardType = "Landmark"
 	CardTypeWay       CardType = "Way"
 	CardTypeProphecy  CardType = "Prophecy"
+	CardTypeTrait     CardType = "Trait"
 )
 
 type GameResult int

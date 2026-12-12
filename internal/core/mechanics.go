@@ -97,7 +97,9 @@ func gainByExactCost(kingdom *Kingdom, cost int) string {
 		if card.PotionCost > 0 || card.DebtCost > 0 {
 			continue
 		}
-		if card.Cost == cost {
+		// Wave 6: exact match is on the trait-adjusted EffectiveCost,
+		// not the printed Cost (a Cheap-traited $4 pile counts as $3).
+		if kingdom.EffectiveCost(cardID) == cost {
 			candidates = append(candidates, cardID)
 		}
 	}

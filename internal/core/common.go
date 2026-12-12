@@ -48,15 +48,18 @@ const (
 // gainEligible reports whether card (ID id) may be gained up to
 // maxCost under opts. Gaining is not buying: cards with a PotionCost or
 // DebtCost are always skipped (see Player.chooseBuyUpToCost in
-// player.go), because a gain effect never pays potion/debt.
-func gainEligible(card *Card, id string, maxCost int, opts GainOptions) bool {
+// player.go), because a gain effect never pays potion/debt. Wave 6:
+// the cost comparison uses the kingdom's trait-adjusted EffectiveCost
+// (nil kingdom = printed Cost), so a Cheap-traited pile is gainable
+// "up to $3" at its printed $4.
+func gainEligible(kingdom *Kingdom, card *Card, id string, maxCost int, opts GainOptions) bool {
 	if card == nil {
 		return false
 	}
 	if id == opts.ExcludeID {
 		return false
 	}
-	if card.Cost > maxCost {
+	if kingdom.EffectiveCost(id) > maxCost {
 		return false
 	}
 	if card.PotionCost > 0 || card.DebtCost > 0 {
@@ -92,7 +95,7 @@ func gainPriorityHit(owner, opponent *Player, kingdom *Kingdom, maxCost int, opt
 		if !kingdom.PileAvailable(id) {
 			continue
 		}
-		if !gainEligible(MustCard(id), id, maxCost, opts) {
+		if !gainEligible(kingdom, MustCard(id), id, maxCost, opts) {
 			continue
 		}
 		if priority.Condition == nil || priority.Condition(owner, opponent, kingdom) {
@@ -109,7 +112,7 @@ func gainPriorityHit(owner, opponent *Player, kingdom *Kingdom, maxCost int, opt
 //     BuyPriority phase; a nil opponent is passed through to priority
 //     Conditions as-is.
 //   - Piles that are absent or empty are skipped, as are cards with
-//     Cost > maxCost, PotionCost > 0 or DebtCost > 0 (gaining is not
+//     EffectiveCost > maxCost (Wave 6), PotionCost > 0 or DebtCost > 0 (gaining is not
 //     buying), the ExcludeID card, cards failing the TreasureOnly /
 //     ActionOnly type filters, and cards failing Accept.
 //   - FIRST phase: the owner's BuyPriority order (honouring all of
@@ -134,21 +137,24 @@ func ChooseGainUpToCost(owner, opponent *Player, kingdom *Kingdom, maxCost int, 
 			continue
 		}
 		card := MustCard(id)
-		if !gainEligible(card, id, maxCost, opts) {
+		if !gainEligible(kingdom, card, id, maxCost, opts) {
 			continue
 		}
+		// Wave 6: the fallback ranks by EffectiveCost, like the
+		// priority phase above (identical when no trait is attached).
+		cost := kingdom.EffectiveCost(id)
 		if best == "" {
-			best, bestCost = id, card.Cost
+			best, bestCost = id, cost
 			continue
 		}
 		// IDs are visited alphabetically, so a strict comparison keeps
 		// the alphabetical winner on ties.
 		if opts.Cheapest {
-			if card.Cost < bestCost {
-				best, bestCost = id, card.Cost
+			if cost < bestCost {
+				best, bestCost = id, cost
 			}
-		} else if card.Cost > bestCost {
-			best, bestCost = id, card.Cost
+		} else if cost > bestCost {
+			best, bestCost = id, cost
 		}
 	}
 	return best
@@ -204,7 +210,9 @@ func ChooseGainExactCost(owner, opponent *Player, kingdom *Kingdom, cost int, ac
 			return false
 		}
 		card := MustCard(id)
-		if card.Cost != cost || card.PotionCost > 0 || card.DebtCost > 0 {
+		// Wave 6: exact-cost matching uses EffectiveCost (see
+		// gainByExactCost in mechanics.go, which this mirrors).
+		if kingdom.EffectiveCost(id) != cost || card.PotionCost > 0 || card.DebtCost > 0 {
 			return false
 		}
 		if actionOnly && !card.HasType(CardTypeAction) {

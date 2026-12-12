@@ -6,6 +6,133 @@ import (
 	"sort"
 )
 
+// fleetExtraTurns returns the players who take a Fleet extra turn
+// (Wave 6), in turn order starting with the player who did NOT just
+// move (the one whose turn would have been next), then the player who
+// just moved. A player qualifies iff they own the "fleet" project
+// (HasProject) and are not already in fleeted (the set of players who
+// have taken their Fleet turn this game — RunGame's snapshot at game
+// end uses it via this helper). justMoved may be neither player (then
+// the order is simply [p1, p2] filtered); nil players yield nil.
+func fleetExtraTurns(p1, p2, justMoved *Player, fleeted map[*Player]bool) []*Player {
+	if p1 == nil || p2 == nil || p1 == p2 {
+		return nil
+	}
+	first, second := p1, p2
+	if justMoved == p1 {
+		first, second = p2, p1
+	} else if justMoved == p2 {
+		first, second = p1, p2
+	}
+	var out []*Player
+	for _, pl := range []*Player{first, second} {
+		if pl.HasProject("fleet") && !fleeted[pl] {
+			out = append(out, pl)
+		}
+	}
+	return out
+}
+
+// selectTraitsForGame attaches Plunder Traits to kingdom piles
+// (Wave 6). It must be called after RestrictToKingdom +
+// InitOrderedPiles (so the pile set is final) and before
+// selectLandscapesForGame (RunGame order; traits are not landscapes
+// and never enter Kingdom.Landscapes).
+//
+// Wiki rule (Module_Trait.txt FAQ): at the start of a game with a
+// Trait, pick a random Action or Treasure Kingdom card pile to put it
+// on; traits only go on Kingdom cards (not e.g. Silver or the Ruins
+// pile), never two on the same pile, and preparation guidance uses
+// at most 2 landscape cards (Events+Traits+Landmarks+Projects+Ways)
+// in a game. This simulator therefore attaches up to 2 traits per
+// game (this engine already forces landscapes into every game; see
+// selectLandscapesForGame), each on a distinct eligible pile:
+//
+//   - pool: every registered CardTypeTrait card (none registered yet,
+//     so this is a no-op until the plug-in registers traits);
+//   - piles: distinct pile IDs available at setup — Supply keys ∪
+//     ordered-queue fronts (candidateSupplyIDs) — minus the Basic
+//     piles (copper/silver/gold/platinum/estate/duchy/province/colony/
+//     curse), potion, the Bane pile, NonSupply piles (spoils, madman,
+//     ...), and Ruins/Shelter/Loot cards, keeping only Action or
+//     Treasure cards;
+//   - selection: traits and piles are both shuffled seeded
+//     (seed^0x7a17, one RNG stream, traits first) and paired in that
+//     order, so the assignment is fully deterministic per seed.
+//
+// Split piles: a trait on a split pile is recorded under BOTH halves
+// (the spec's pileID→traitID map), per the wiki ("A Trait on a split
+// pile affects all of those different cards"), so the bottom half
+// carries the trait from the start rather than only once uncovered.
+// Shuffled-queue piles (Knights/Ruins/Loot) are approximated: only
+// the queue FRONT card ID present at setup can be traited, so the
+// trait then applies to that card only (Ruins/Loot fronts are
+// excluded above; a Knights front is eligible as an Action card).
+// Calling it on a kingdom that already has traits assigned is a no-op.
+func selectTraitsForGame(k *Kingdom, seed int64) {
+	if k == nil {
+		return
+	}
+	if k.Traits == nil {
+		k.Traits = map[string]string{}
+	}
+	if len(k.Traits) > 0 {
+		return
+	}
+	pool := []string{}
+	for id, card := range cardRegistry {
+		if card.HasType(CardTypeTrait) {
+			pool = append(pool, id)
+		}
+	}
+	if len(pool) == 0 {
+		return
+	}
+	sort.Strings(pool)
+	rng := rand.New(rand.NewSource(seed ^ 0x7a17))
+	traits := shuffledIDs(rng, pool)
+
+	piles := []string{}
+	for _, id := range k.candidateSupplyIDs() {
+		if IsBasicSupplyCard(id) || id == "potion" || id == k.BaneID || NonSupplyPileIDs[id] {
+			continue
+		}
+		if !IsCard(id) {
+			continue
+		}
+		card := MustCard(id)
+		if card.HasType(CardTypeRuins) || card.HasType(CardTypeShelter) || card.HasType(CardTypeLoot) {
+			continue
+		}
+		if !card.HasType(CardTypeAction) && !card.HasType(CardTypeTreasure) {
+			continue
+		}
+		piles = append(piles, id)
+	}
+	if len(piles) == 0 {
+		return
+	}
+	piles = shuffledIDs(rng, piles)
+
+	n := 2
+	if len(traits) < n {
+		n = len(traits)
+	}
+	if len(piles) < n {
+		n = len(piles)
+	}
+	for i := 0; i < n; i++ {
+		pileID := piles[i]
+		traitID := traits[i]
+		k.Traits[pileID] = traitID
+		for _, pair := range splitPilePairs {
+			if pair[0] == pileID {
+				k.Traits[pair[1]] = traitID
+			}
+		}
+	}
+}
+
 // consumeExtraTurn queues ps next turn as an extra turn: if ps has a
 // pending extra turn it decrements ExtraTurns, copies PendingNoBuy
 // into NoBuyThisTurn (clearing PendingNoBuy), and returns true. This
@@ -196,6 +323,10 @@ func RunGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorit
 	// before landscapes (see ordered.go): Restrict kept the individual
 	// member piles, this builds the queues from them.
 	kingdom.InitOrderedPiles(rand.New(rand.NewSource(seed ^ 0x0dd0)))
+	// Wave 6: Plunder Traits attach next — after Restrict/InitOrdered
+	// so the pile set is final, before landscapes (traits are setup
+	// attachments on piles, not landscapes; see selectTraitsForGame).
+	selectTraitsForGame(kingdom, seed)
 	selectLandscapesForGame(kingdom, seed)
 	rng1 := rand.New(rand.NewSource(seed + 1))
 	rng2 := rand.New(rand.NewSource(seed + 2))
@@ -232,6 +363,7 @@ func RunGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorit
 		current, other = p2, p1
 	}
 	turnsTaken := 0
+	justMoved := current
 	for kingdom.GameState != GameOver {
 		if current.SkipNextTurn {
 			current.SkipNextTurn = false
@@ -239,6 +371,7 @@ func RunGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorit
 			continue
 		}
 		current.Turn(other, kingdom)
+		justMoved = current
 		turnsTaken++
 		// Simulator safeguard: some strategy/kingdom combinations can
 		// stall indefinitely (e.g. decks trashed down to nothing so no
@@ -255,6 +388,38 @@ func RunGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorit
 			continue
 		}
 		current, other = other, current
+	}
+	// Wave 6 (Fleet project): if the game ended by the normal
+	// game-over conditions (not the 1000-turn safeguard below), every
+	// player who bought Fleet takes one extra turn, in turn order
+	// starting with the player who did not just move (see
+	// fleetExtraTurns). The taker list is snapshotted before any
+	// Fleet turn runs, so buying Fleet during a Fleet turn does not
+	// earn a Fleet turn (wiki FAQ). Each Fleet turn is the owner's
+	// ordinary Turn against the other player; a SkipNextTurn flag
+	// consumes (and drops) that Fleet turn, and queued ExtraTurns
+	// granted during a Fleet turn are taken immediately after it
+	// (wiki FAQ: other extra turns can happen in-between Fleet
+	// turns). GameState may change further during Fleet turns (the
+	// province pile can empty, ...); the game is over regardless and
+	// the VP comparison below decides.
+	if kingdom.GameState == GameOver {
+		fleeted := map[*Player]bool{}
+		for _, fleetPlayer := range fleetExtraTurns(p1, p2, justMoved, fleeted) {
+			fleeted[fleetPlayer] = true
+			if fleetPlayer.SkipNextTurn {
+				fleetPlayer.SkipNextTurn = false
+				continue
+			}
+			fleetOpponent := p2
+			if fleetPlayer == p2 {
+				fleetOpponent = p1
+			}
+			fleetPlayer.Turn(fleetOpponent, kingdom)
+			for consumeExtraTurn(fleetPlayer) {
+				fleetPlayer.Turn(fleetOpponent, kingdom)
+			}
+		}
 	}
 	// Landmark VP counts toward the final result; with no landscapes
 	// VPWithKingdom is identical to VP.

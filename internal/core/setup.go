@@ -390,8 +390,10 @@ func IsKnightCard(id string) bool {
 // every registered card except the Basic piles (IsBasicSupplyCard),
 // the NonSupplyPileIDs, potion (a required-extra purchasable pile, not
 // a selectable slot), and landscape-typed cards (Event/Project/
-// Landmark/Way/Prophecy — landscapes never get supply piles, matching
-// Kingdom.Initialize in supply.go). The 10 Knights collapse to the
+// Landmark/Way/Prophecy/Trait — landscapes and Plunder Traits never
+// get supply piles, matching Kingdom.Initialize in supply.go; traits
+// are attached to piles at setup instead (selectTraitsForGame in
+// game.go). The 10 Knights collapse to the
 // single representative KnightsPileRepresentativeID (see its doc), so
 // the Knights pile occupies exactly one selectable slot. Each Empires
 // split pile likewise occupies one slot: only its TOP card is
@@ -413,7 +415,7 @@ func KingdomPileIDs() []string {
 		card := cardRegistry[id]
 		if card.HasType(CardTypeEvent) || card.HasType(CardTypeProject) ||
 			card.HasType(CardTypeLandmark) || card.HasType(CardTypeWay) ||
-			card.HasType(CardTypeProphecy) {
+			card.HasType(CardTypeProphecy) || card.HasType(CardTypeTrait) {
 			continue
 		}
 		if card.HasType(CardTypeKnight) {
