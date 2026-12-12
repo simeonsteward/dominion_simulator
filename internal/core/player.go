@@ -555,12 +555,11 @@ func (p *Player) PurchasePhase(opponent *Player, kingdom *Kingdom) {
 		purchased := false
 		for _, priority := range p.Priorities.BuyPriority {
 			card := MustCard(priority.CardID)
-			pile := kingdom.Supply[priority.CardID]
 			cost := card.Cost - p.CostReduction
 			if cost < 0 {
 				cost = 0
 			}
-			if pile != nil && pile.Count > 0 && cost <= p.Coins && card.PotionCost <= p.Potions && priority.Condition(p, opponent, kingdom) {
+			if kingdom.PileAvailable(priority.CardID) && cost <= p.Coins && card.PotionCost <= p.Potions && priority.Condition(p, opponent, kingdom) {
 				p.Coins -= cost
 				p.Potions -= card.PotionCost
 				p.Buys--
@@ -906,8 +905,7 @@ func (p *Player) chooseTrashFromHand(opponent *Player, kingdom *Kingdom, benefic
 func (p *Player) chooseBuyUpToCost(opponent *Player, kingdom *Kingdom, maxCost int, treasureOnly bool) string {
 	for _, priority := range p.Priorities.BuyPriority {
 		card := MustCard(priority.CardID)
-		pile := kingdom.Supply[priority.CardID]
-		if pile == nil || pile.Count <= 0 || card.Cost > maxCost {
+		if !kingdom.PileAvailable(priority.CardID) || card.Cost > maxCost {
 			continue
 		}
 		// Gaining a card is not buying it: effects that gain up to a cost

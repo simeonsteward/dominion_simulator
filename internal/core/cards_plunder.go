@@ -132,6 +132,31 @@ func plunderIsLoot(id string) bool { return plunderLootSet[id] }
 // Doubloons), the hookDepth guard suppresses the nested OnGainEffect,
 // so that Gold is missed — see docs/mechanics-hooks.md re-entrancy.
 func plunderGainLoot(owner *Player, kingdom *Kingdom, toHand bool) string {
+	// Ordered Loot queue (see ordered.go): when InitOrderedPiles built
+	// the grouped Loot pile, gaining Loot takes the queue front. An
+	// exhausted (empty) queue gains nothing — it must NOT fall through
+	// to the lazy per-type piles below, or they would resurrect a
+	// second Loot pile. Emptying the queue counts as one pile for the
+	// 3-pile end condition (RemoveFromSupply), unlike a single lazy
+	// per-type pile emptying, which the legacy path still neutralizes.
+	if kingdom != nil {
+		if queue, queued := kingdom.OrderedQueues["loot"]; queued {
+			if len(queue) == 0 {
+				return ""
+			}
+			id := queue[0]
+			ok := false
+			if toHand {
+				ok = owner.GainToHand(kingdom, id, 1)
+			} else {
+				ok = owner.Gain(kingdom, id, 1)
+			}
+			if !ok {
+				return ""
+			}
+			return id
+		}
+	}
 	var available []string
 	for _, id := range plunderLootIDs {
 		pile := kingdom.Supply[id]
