@@ -22,11 +22,11 @@
 // The one global (non-difference) field, EmptyPiles, is context for
 // callers and calibration and is deliberately excluded from Evaluate.
 //
-// The weights are uncalibrated starting heuristics, chosen on the scales
-// documented on Evaluate and in docs/state-evaluator.md. They are the
-// place a later learned model replaces values, not the feature
-// definitions: calibration should refit weights on logged self-play
-// states and outcomes while keeping Features stable.
+// The weights were originally uncalibrated starting heuristics and have
+// since been fitted by logistic-regression calibration on logged
+// self-play states and outcomes (calibrate.go; results in
+// docs/state-evaluator.md), keeping Features stable. Evaluate's value
+// is now the fitted logit directly (WinProbScale=1.0).
 package eval
 
 import (
@@ -37,26 +37,29 @@ import (
 )
 
 // WinProbScale is the eval-points-per-logit scale of WinProb: a one-unit
-// change in WinProb's logit costs WinProbScale eval points. With the
-// current weights, +6 eval points (roughly a province-sized score lead)
-// maps to about a 73% win probability, +12 to about 88%.
-const WinProbScale = 6.0
+// change in WinProb's logit costs WinProbScale eval points. Calibrated
+// weights (below) make Evaluate's value itself the fitted logit, so the
+// scale is 1.0: +1 eval point maps to about a 73% win probability.
+const WinProbScale = 1.0
 
-// Linear weights for Evaluate. ScoreDiff is the anchor (1 VP = 1 eval
-// point by definition); every other weight is sized relative to it on
-// the scale documented term-by-term on Evaluate.
+// Linear weights for Evaluate, fitted by logistic regression on
+// self-play logs (see calibrate.go and docs/state-evaluator.md
+// "Calibration results"). They are raw logit coefficients: Evaluate's
+// value is the fitted logit directly (hence WinProbScale=1.0). The
+// original hand weights (ScoreDiff anchored at 1.0) are recorded in
+// docs/state-evaluator.md.
 const (
-	weightScore         = 1.0  // per VP of score lead
-	weightDeckCoin      = 0.35 // per coin of treasure value owned
-	weightDeckSize      = -0.10
-	weightActionCard    = 1.5  // per action-card-equivalent (density diff x avg size)
-	weightTerminalCard  = -1.0 // per terminal-card-equivalent
-	weightAvgCardCost   = 0.30 // per $1 of average printed card cost
-	weightCoinsNow      = 0.50 // per coin currently held
-	weightResources     = 0.50 // per weighted resource token (see ResourcesDiff)
-	weightProvince      = 0.50 // per province owned, on top of its VP in ScoreDiff
-	weightTurn          = -0.70
-	weightDistinctNames = 0.10 // per distinct owned card name
+	weightScore         = 0.1454064432750321  // per VP of score lead
+	weightDeckCoin      = 0.10508911034781826 // per coin of treasure value owned
+	weightDeckSize      = -0.04395356765765324
+	weightActionCard    = 0.5781912931904837  // per action-card-equivalent (density diff x avg size)
+	weightTerminalCard  = -0.5187964703708506 // per terminal-card-equivalent
+	weightAvgCardCost   = 1.1521742553377838  // per $1 of average printed card cost
+	weightCoinsNow      = -5.137455721599944  // per coin currently held (see calibration caveats: near-constant at turn_start)
+	weightResources     = 0.14856980737703365 // per weighted resource token (see ResourcesDiff)
+	weightProvince      = 0.19463158090761143 // per province owned, on top of its VP in ScoreDiff
+	weightTurn          = -0.16687019740907683
+	weightDistinctNames = -0.15131502788614598 // per distinct owned card name
 )
 
 // Features is a snapshot of relative-strength features comparing player
@@ -416,16 +419,23 @@ func extract(p, o *core.Player, k *core.Kingdom) (Features, float64) {
 // Evaluate(o, p, k) == -Evaluate(p, o, k). It is the fixed linear
 // combination
 //
-//	ScoreDiff*1.0 + DeckCoinDiff*0.35 + DeckSizeDiff*(-0.10)
-//	+ ActionDensityDiff*avgSize*1.5 + TerminalDensityDiff*avgSize*(-1.0)
-//	+ AvgCardCostDiff*0.30 + CoinsNowDiff*0.50 + ResourcesDiff*0.50
-//	+ ProvinceDiff*0.50 + TurnDiff*(-0.70) + DistinctNamesDiff*0.10
+//	ScoreDiff*0.1454064432750321 + DeckCoinDiff*0.10508911034781826
+//	+ DeckSizeDiff*(-0.04395356765765324)
+//	+ ActionDensityDiff*avgSize*0.5781912931904837
+//	+ TerminalDensityDiff*avgSize*(-0.5187964703708506)
+//	+ AvgCardCostDiff*1.1521742553377838 + CoinsNowDiff*(-5.137455721599944)
+//	+ ResourcesDiff*0.14856980737703365 + ProvinceDiff*0.19463158090761143
+//	+ TurnDiff*(-0.16687019740907683) + DistinctNamesDiff*(-0.15131502788614598)
 //
-// where avgSize is the average owned-card count of the two decks.
-// EmptyPiles is excluded: it is not a difference, so any nonzero weight
-// on it would break antisymmetry.
+// (Coefficients above are rounded for display; the weight* constants
+// are authoritative.) Where avgSize is the average owned-card count of
+// the two decks. EmptyPiles is excluded: it is not a difference, so any
+// nonzero weight on it would break antisymmetry.
 //
-// Weight rationale, in eval points relative to 1 VP = 1 point:
+// The rationale that follows is the original (pre-calibration) prior
+// rationale, retained for feature meaning; the shipped weights are the
+// fitted constants above (see docs/state-evaluator.md). Original
+// rationale, in eval points relative to 1 VP = 1 point:
 //
 //   - DeckCoinDiff 0.35: a treasure coin produces its face value once
 //     per deck cycle, but only when drawn with a buy to spend it on, so
@@ -491,8 +501,8 @@ func Evaluate(p, o *core.Player, k *core.Kingdom) float64 {
 //
 // It is strictly increasing, maps 0 to 0.5, and satisfies
 // WinProb(-x) == 1-WinProb(x). Extremely large magnitudes saturate to
-// exactly 0 or 1 rather than overflowing exp. The scale is a prior
-// guess to be replaced by calibration (docs/state-evaluator.md).
+// exactly 0 or 1 rather than overflowing exp. With calibrated weights
+// WinProbScale=1.0, so WinProb(eval) is the fitted win probability.
 func WinProb(eval float64) float64 {
 	if eval >= 0 {
 		return 1 / (1 + math.Exp(-eval/WinProbScale))

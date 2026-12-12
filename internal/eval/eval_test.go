@@ -154,8 +154,9 @@ func TestProvinceAdvantage(t *testing.T) {
 	f := Extract(p, o, nil)
 	almost(t, "ScoreDiff", f.ScoreDiff, 3) // province 6VP vs duchy 3VP
 	almost(t, "ProvinceDiff", f.ProvinceDiff, 1)
-	// 3 (score) + 0.5 (province tempo) + 0.3 * (12/10-9/10) (avg cost).
-	almost(t, "Evaluate", Evaluate(p, o, nil), 3.59)
+	// Calibrated weights: 3*weightScore + 1*weightProvince
+	// + (12/10-9/10)*weightAvgCardCost.
+	almost(t, "Evaluate", Evaluate(p, o, nil), 0.9765031873340428)
 	if Evaluate(p, o, nil) <= 0 {
 		t.Fatal("province deck should evaluate above duchy deck")
 	}
@@ -182,21 +183,21 @@ func TestDebtPenaltyAndTokenCredit(t *testing.T) {
 	inDebt, clean := mk(), mk()
 	inDebt.Debt = 3
 	almost(t, "ResourcesDiff (debt)", Extract(inDebt, clean, nil).ResourcesDiff, -3)
-	almost(t, "Evaluate (debt)", Evaluate(inDebt, clean, nil), -1.5)
+	almost(t, "Evaluate (debt)", Evaluate(inDebt, clean, nil), -0.445709422131101)
 	if Evaluate(inDebt, clean, nil) >= 0 {
 		t.Fatal("debt should evaluate below an otherwise identical deck")
 	}
 
 	withCoffers, plain := mk(), mk()
 	withCoffers.Coffers = 2
-	almost(t, "Evaluate (coffers)", Evaluate(withCoffers, plain, nil), 1.0)
+	almost(t, "Evaluate (coffers)", Evaluate(withCoffers, plain, nil), 0.2971396147540673)
 }
 
 func TestTurnDiffPenalty(t *testing.T) {
 	p, o := ownedPlayer(startingCards()), ownedPlayer(startingCards())
 	p.TurnNumber, o.TurnNumber = 7, 5
 	almost(t, "TurnDiff", Extract(p, o, nil).TurnDiff, 2)
-	almost(t, "Evaluate", Evaluate(p, o, nil), -1.4)
+	almost(t, "Evaluate", Evaluate(p, o, nil), -0.33374039481815365)
 }
 
 func TestVillageDensityBeatsTerminalDensity(t *testing.T) {
@@ -254,8 +255,9 @@ func TestUnknownCardIDsAreSafe(t *testing.T) {
 	almost(t, "DeckSizeDiff", f.DeckSizeDiff, 5)
 	almost(t, "DistinctNamesDiff", f.DistinctNamesDiff, 1)
 	almost(t, "DeckCoinDiff", f.DeckCoinDiff, 0)
-	// -0.10*5 (size) + 0.30*(6/15-6/10) (avg cost) + 0.10*1 (distinct).
-	almost(t, "Evaluate", Evaluate(p, o, nil), -0.46)
+	// Calibrated weights: weightDeckSize*5 + weightAvgCardCost*(6/15-6/10)
+	// + weightDistinctNames*1.
+	almost(t, "Evaluate", Evaluate(p, o, nil), -0.6015177172419689)
 }
 
 func TestUnknownIDsWithVineyardDoNotPanic(t *testing.T) {
@@ -299,8 +301,9 @@ func TestWinProb(t *testing.T) {
 	if got := WinProb(0); got != 0.5 {
 		t.Fatalf("WinProb(0) = %v, want 0.5", got)
 	}
-	almost(t, "WinProb(6)", WinProb(6), 0.7310585786300049)
-	almost(t, "WinProb(-6)", WinProb(-6), 0.2689414213699951)
+	// WinProbScale=1.0 after calibration: WinProb(6) = logistic(6).
+	almost(t, "WinProb(6)", WinProb(6), 0.9975273768433653)
+	almost(t, "WinProb(-6)", WinProb(-6), 0.002472623156634774)
 
 	// Monotonicity and bounds over a wide sweep, extremes included.
 	xs := []float64{-1e9, -100, -60, -12, -6, -1, 0, 1, 6, 12, 60, 100, 1e9}
