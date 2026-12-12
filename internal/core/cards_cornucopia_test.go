@@ -41,4 +41,3 @@ func TestMultiTypeCardsAreCountedForVP(t *testing.T) {
 		t.Fatalf("expected multi-type VP total 7, got %d", vp)
 	}
 }
-

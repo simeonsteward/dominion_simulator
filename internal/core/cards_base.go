@@ -313,4 +313,3 @@ func registerBaseCards() {
 		}
 	}})
 }
-

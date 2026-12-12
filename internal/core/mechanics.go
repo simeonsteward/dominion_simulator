@@ -13,13 +13,13 @@ func totalInHand(p *Player) int {
 	return total
 }
 
-	// If no discard priority given, a sensible default is to
-	// - Discard curse or victory only cards
-	// - Discard based off of backwards treasure play priority
-	// - Discard based off of backwards action play priority
-	// - Discard based off of backwards buy priority
-	// - Discard arbitrary card
-	// Otherwise, the player has no cards to discard return ""
+// If no discard priority given, a sensible default is to
+// - Discard curse or victory only cards
+// - Discard based off of backwards treasure play priority
+// - Discard based off of backwards action play priority
+// - Discard based off of backwards buy priority
+// - Discard arbitrary card
+// Otherwise, the player has no cards to discard return ""
 func chooseDiscardCard(p *Player, opponent *Player, kingdom *Kingdom) string {
 	for _, priority := range p.Priorities.DiscardPriority {
 		if p.Hand[priority.CardID] > 0 && priority.Condition(p, opponent, kingdom) {
@@ -96,4 +96,3 @@ func mostCommonCard(p *Player) string {
 	}
 	return bestID
 }
-

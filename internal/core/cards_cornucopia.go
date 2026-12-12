@@ -163,4 +163,3 @@ func hasAllUniqueInHand(p *Player) bool {
 	}
 	return true
 }
-

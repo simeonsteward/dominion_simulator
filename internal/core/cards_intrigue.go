@@ -288,4 +288,3 @@ func registerIntrigueCards() {
 		}
 	}})
 }
-

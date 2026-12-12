@@ -237,4 +237,3 @@ func registerProsperityCards() {
 		owner.Coins += 1
 	}})
 }
-

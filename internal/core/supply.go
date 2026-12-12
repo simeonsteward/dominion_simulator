@@ -35,7 +35,7 @@ func (k *Kingdom) Initialize(numPlayers int) {
 		numVictoryCards = 12
 	}
 
-	k.addSupply("curse", (numPlayers-1) *10)
+	k.addSupply("curse", (numPlayers-1)*10)
 	k.addSupply("copper", 60)
 	k.addSupply("silver", 40)
 	k.addSupply("gold", 30)
