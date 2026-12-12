@@ -20,6 +20,15 @@ import "sort"
 //     no per-player owner, so their watchers fire ONCE with
 //     owner == other == actor. Per-player Projects fire only for their
 //     owner (via that player's Projects zone).
+//   - Wave 7: TRAIT cards assigned in this kingdom (unique values of
+//     Kingdom.Traits) are treated as shared landscapes for watcher
+//     purposes: they are queued once with owner == other == actor
+//     (deduped per watcher like every other candidate). This is what
+//     lets a trait card's WatchGain/WatchTrash/WatchBuy/WatchDiscard/
+//     WatchPlay fields fire at all — trait cards live only in
+//     Kingdom.Traits, in no player zone. (TraitGainEffect/
+//     TraitBuyEffect pile-specific dispatch in supply.go is unchanged
+//     and separate.)
 //   - Dedup: at most once per unique watched card ID per watcher per
 //     event, however many copies/zones the watcher holds it in. A gain
 //     of n copies in one central call is one event (watchers fire once),
@@ -165,6 +174,29 @@ func fireWatch(k *Kingdom, actor, opponent *Player, eventID string, selectFn wat
 			continue
 		}
 		queue(actor, cardID)
+	}
+	// Wave 7: trait watcher zone — the unique trait IDs assigned in
+	// this kingdom, queued like shared landscapes (owner == actor,
+	// once per watcher via the fired dedup map). Sorted for
+	// deterministic dispatch order; the queue() dedup also covers a
+	// trait ID that somehow also appears as a landscape.
+	if len(k.Traits) > 0 {
+		traitSet := map[string]bool{}
+		for _, traitID := range k.Traits {
+			if traitID != "" {
+				traitSet[traitID] = true
+			}
+		}
+		if len(traitSet) > 0 {
+			traitIDs := make([]string, 0, len(traitSet))
+			for traitID := range traitSet {
+				traitIDs = append(traitIDs, traitID)
+			}
+			sort.Strings(traitIDs)
+			for _, traitID := range traitIDs {
+				queue(actor, traitID)
+			}
+		}
 	}
 
 	if len(targets) == 0 {

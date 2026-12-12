@@ -164,6 +164,73 @@ type Card struct {
 	// both TraitGainEffect (via the gain) and TraitBuyEffect — they are
 	// distinct events, matching e.g. Rich (gain) vs Pious (buy).
 	TraitBuyEffect func(owner, opponent *Player, kingdom *Kingdom, boughtID string)
+	// Wave-7 trait-step fields: additional dispatch points on the TRAIT
+	// card for the nine traits whose triggers are phase/play steps
+	// rather than gains (Fated, Fawning, Friendly, Inherited*,
+	// Inspiring, Patient, Reckless, Shy, Tireless; *Inherited is a
+	// setup rule implemented in setupStartingDecks, not a hook).
+	// Signature: the trait card's field receives the OWNER of the
+	// traited pile card (the player whose hand/deck/play/gain it is),
+	// the opponent, the kingdom, and the traited PILE card's ID
+	// (cardID below, e.g. the smithy copy traited in hand).
+	//
+	// Shared guard policy (see supply.go fireTrait* helpers and
+	// docs/mechanics-hooks.md Wave 7): every step is SKIPPED entirely
+	// when kingdom is nil or kingdom.hookDepth > 0 at entry, but the
+	// batch does NOT increment hookDepth while firing. These steps are
+	// phase/play steps (like DurationEffect/CleanupEffect/PlayAction,
+	// which are unguarded), not On*/Watch* trigger hooks, so gains,
+	// draws and discards made inside them fire their own hooks
+	// normally. Re-entry into the same step is structurally bounded
+	// (once per Turn/cleanup/shuffle, or once per play).
+	//
+	// TraitTurnStartHandEffect fires at Turn start, after
+	// DurationEffects and landscape TurnStartEffects and before
+	// CallReserve("turn_start"): once per traited COPY in the owner's
+	// hand (snapshot of sorted hand IDs and their counts, taken before
+	// any firing; effects mutating the hand do not change the firing
+	// list). Shy is the user: its once-per-turn FAQ limit is the
+	// plug-in effect's responsibility (the engine fires per copy).
+	TraitTurnStartHandEffect func(owner, opponent *Player, kingdom *Kingdom, cardID string)
+	// TraitCleanupHandEffect fires in cleanup after CleanupEffects and
+	// after GainedThisTurn/BoughtThisTurn are reset, but BEFORE the
+	// hand is discarded: once per traited copy in the hand (same
+	// snapshot rule as TraitTurnStartHandEffect). Friendly/Patient
+	// are the users; a card put into the hand by a CleanupEffect is
+	// included (its count is snapshotted at this point). A nil kingdom
+	// (public Cleanup()) fires nothing. Friendly's once-per-turn FAQ
+	// limit is the plug-in effect's responsibility.
+	TraitCleanupHandEffect func(owner, opponent *Player, kingdom *Kingdom, cardID string)
+	// TraitShuffleEffect fires in shuffle() after the merge, shuffle
+	// and Shadow partition (and after owned Projects'
+	// OnShuffleEffects): once per DISTINCT traited pile ID present in
+	// the deck after the shuffle (sorted; copies of the same pile
+	// share one firing). Copies have no identity in the deck slice, so
+	// "this copy" is ambiguous with multiple copies: the effect
+	// receives cardID and may move ONE copy (e.g. to the top/bottom).
+	// Fated is the user. opponent is nil and kingdom is the player's
+	// lastKingdom (nil outside Turn-driven play fires nothing).
+	TraitShuffleEffect func(owner, opponent *Player, kingdom *Kingdom, cardID string)
+	// TraitPostDrawEffect fires in cleanup AFTER the draw-5 (or
+	// draw-3 while Deluded): once per traited copy that was DISCARDED
+	// FROM PLAY in this cleanup (the copies that left CardsInPlay for
+	// the discard pile in cleanup step 4, in discard order; copies
+	// retained by DurationMat and copies moved out of play by a
+	// CleanupEffect are excluded). Tireless is the primary user (its
+	// effect finds the now-discarded copy in owner.Discard and
+	// topdecks it); Reckless's return-to-pile half can also be
+	// expressed here (discard -> pile). A nil kingdom fires nothing.
+	TraitPostDrawEffect func(owner, opponent *Player, kingdom *Kingdom, cardID string)
+	// TraitPlayEffect fires from noteActionPlayed when the played
+	// card's pile is traited, in this order: fireWatchPlay watchers,
+	// then trait play effects, then the caller runs
+	// CallReserve("after_action"). Once per play of the traited card
+	// (hand and shadow-from-deck plays; Night/Capitalism plays do not
+	// fire it). Inspiring/Reckless are the users: the effect extends
+	// the played card's instructions (e.g. Reckless re-invoking its
+	// PlayAction directly, or Inspiring playing another Action free),
+	// it does not re-play the card through PlayActionFromHand.
+	TraitPlayEffect func(owner, opponent *Player, kingdom *Kingdom, cardID string)
 	// WatchDiscardEffect is a discard OBSERVER hook (Wave 6), the
 	// discard counterpart of WatchGainEffect: it fires from the central
 	// discard paths (discardCardFromHand, DiscardHand) for watchers in

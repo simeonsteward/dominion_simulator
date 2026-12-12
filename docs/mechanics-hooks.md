@@ -1378,3 +1378,178 @@ token add/count/floor/nil safety. Full suite + `go vet` pass.
   from printed `Cost` (trash-X-gain-X+n) still ignore trait mods;
   sweep them onto `kingdom.EffectiveCost(tra)` opportunistically if
   faithful trait pricing is wanted there.
+
+## Wave 7 — Trait dispatch steps, trait watcher zone, state buy-phase returns, Inherited setup
+
+Shared files only (`card.go`, `player.go`, `observers.go`, `supply.go`,
+`game.go`). No `cards_*.go`, strategy, or cmd edits — the per-trait
+plug-in (setting the new fields on the registered trait cards in
+`cards_plunder.go`, whose Wave-6 "deferred" comments are now stale)
+follows. Tests: `internal/core/wave7_test.go`. Module texts verified
+in `.wiki-cache/modules/Module_{Fated,Fawning,Friendly,Inherited,
+Inspiring,Patient,Reckless,Shy,Tireless,Envious,Deluded,
+Lost_in_the_Woods}.txt`.
+
+### Trait watcher zone (`fireWatch`, observers.go)
+
+The landscapes section of `fireWatch` now ALSO queues the unique
+trait IDs assigned in this kingdom (`Kingdom.Traits` values, sorted)
+as shared-landscape watchers: queued once with `owner == other ==
+actor`, through the same per-watcher dedup map (a gain of n copies in
+one call is still one watch event). This enables every Watch field on
+a trait card (`WatchGainEffect`, `WatchTrashEffect`, `WatchBuyEffect`,
+`WatchDiscardEffect`, `WatchPlayEffect`) — trait cards live only in
+`Kingdom.Traits`, in no player zone, so without this they could never
+fire. `TraitGainEffect`/`TraitBuyEffect` pile-specific dispatch
+(supply.go, Wave 6) is unchanged and separate.
+
+### New trait-step fields (`card.go`, dispatch in `supply.go`)
+
+All five live on the **trait** card and share the signature
+`func(owner, opponent *Player, kingdom *Kingdom, cardID string)` where
+`cardID` is the traited **pile** card's ID and `owner` is the player
+who owns that copy (hand/deck/play/gain-er):
+
+| Field | Fires from | When / how often |
+|---|---|---|
+| `TraitTurnStartHandEffect` | `Turn` | After DurationEffects and landscape TurnStartEffects, before `CallReserve("turn_start")`. Once per traited **copy** in the owner's hand (snapshot: sorted distinct hand IDs + counts taken before any firing; hand mutations by effects do not change the firing list, and cards drawn in by an effect do not fire this turn). |
+| `TraitCleanupHandEffect` | `cleanup` step 3b | After CleanupEffects and the `GainedThisTurn`/`BoughtThisTurn` reset, **before** the hand discard. Once per traited copy in hand (same snapshot rule; a card put into hand by a CleanupEffect is included). A copy an effect moves out of Hand survives the discard. |
+| `TraitShuffleEffect` | `shuffle()` | After merge/shuffle/Shadow partition and after Projects' `OnShuffleEffects`. Once per **distinct** traited pile ID present in the deck after the shuffle (sorted snapshot). Copies have no identity in the deck slice, so "this copy" is ambiguous with multiple copies: the effect receives `cardID` and may move **one** copy (top/bottom). `opponent` is nil, `kingdom` is `lastKingdom`. |
+| `TraitPostDrawEffect` | `cleanup` step 5b | After the cleanup draw (5, or 3 while Deluded). Once per traited copy **discarded from play** in this cleanup (step-4 copies, in discard order). Copies retained by DurationMat and copies moved out of play by a CleanupEffect are excluded. Effects locate their copy in `owner.Discard`. |
+| `TraitPlayEffect` | `noteActionPlayed` | When the played card's pile is traited (hand and shadow plays; Night/Capitalism plays excluded). Order: `fireWatchPlay` → trait play effects → caller's `CallReserve("after_action")`. Once per play. The played copy is already in `CardsInPlay`. |
+
+Nil kingdom (or no trait / unregistered trait / nil field) fires
+nothing, everywhere — notably the public `Cleanup()` (nil kingdom)
+fires no cleanup trait steps, and `shuffle()` outside Turn-driven
+play (`lastKingdom == nil`) fires no shuffle step.
+
+**Guard policy (per step, uniform):** every step SKIPS its whole batch
+when `kingdom.hookDepth > 0` at entry, but does **not** increment
+`hookDepth` while firing. Rationale: these are phase/play steps,
+analogous to the existing unguarded `DurationEffect`/`CleanupEffect`/
+`PlayAction` hooks — gains, draws and discards made inside them fire
+their own On*/Watch*/TraitGain hooks normally (contrast
+`TraitGainEffect`/`TraitBuyEffect`, which increment like the On*
+hooks). Re-entry into the same step is structurally bounded: once per
+Turn/cleanup/shuffle, or once per play (a plug-in that plays another
+card via `PlayActionFromHand` inside `TraitPlayEffect` gets a nested
+firing for that play — intended chaining, bounded by hand/actions; a
+`PlayAction`-direct re-invocation or `PlayCardFromHandFree` does not
+re-enter).
+
+### Per-trait dispatch mapping (from the module texts) — plug-in checklist
+
+| Trait (wiki text, condensed) | Wave-7 dispatch | Plug-in implementation sketch / caveats |
+|---|---|---|
+| **Fated** — "When shuffling, you may look through the cards and reveal Fated cards to put them on the top or bottom" (FAQ: any number, split top/bottom; Patron reveal) | `TraitShuffleEffect` on `fated` | Per distinct pile ID: find one copy in `owner.Deck`, move it to top (or bottom — top/bottom choice is plug-in heuristic/policy; default top). Copies beyond the first stay shuffled. Multiple piles traited Fated (split halves) each fire once. |
+| **Fawning** — "When you gain a Province, gain a Fawning card" (mandatory) | `WatchGainEffect` on `fawning` (trait watcher zone) | When `gainedID == "province"`, find the pile(s) with `Traits[pile] == "fawning"` (scan `k.Traits` values) and `Gain` one copy. `owner == other == actor`, so the gainer gains it. No `MayDo` gate (mandatory). Alternative route (Wave-6 checklist): a `WatchGainEffect` on Province itself — no longer needed. |
+| **Friendly** — "At the start of your Clean-up phase, you may discard a Friendly card to gain a Friendly card" (FAQ: one per turn) | `TraitCleanupHandEffect` on `friendly` | Per-copy firing, so the **once-per-turn limit is the plug-in's**: gate with a per-turn marker, e.g. `AddLandmarkToken(owner, "friendly_used_<TurnNumber>", 1)` checked/reset by turn — there is no other per-player scratch field. Then discard one Friendly hand copy (via `discardCardFromHand` if discard hooks should fire, else a manual Hand→Discard move) and gain one Friendly card (any pile traited Friendly, incl. the other split half; to discard). Note the gain happens after the tracking reset, so its `GainedThisTurn` entry lands in the NEXT turn's tracking list (addToDiscard behaviour) — trim it in the effect if strict Hermit-style checks matter. |
+| **Inherited** — "Setup: You start the game with an Inherited card in place of a starting card you choose" (FAQ: replaced Estates to the box; split pile dealt in turn order; never "gained") | Setup in `setupStartingDecks` (`game.go`); no hook field | Engine-side (below). Nothing for the plug-in except verifying the trait card stays registered. |
+| **Inspiring** — "After playing an Inspiring card on your turn, you may play an Action from your hand that you don't have a copy of in play" (FAQ: played free after resolving; can chain a different-named Inspiring on a split pile) | `TraitPlayEffect` on `inspiring` | Pick a hand Action with no copy in `CardsInPlay` (the just-played card is in play, so same-name is excluded automatically) and play it free (`PlayCardFromHandFree`). `PlayCardFromHandFree` does NOT re-enter `noteActionPlayed`: to chain a second, differently-named Inspiring card, call `owner.noteActionPlayed(pick, opponent, kingdom)` after the free play (same package) — that re-fires WatchPlay + TraitPlay for the chained play. Gate the free play with `MayDo("inspiring", ...)` per Wave 5. |
+| **Patient** — "At the start of your Clean-up phase, you may set aside Patient cards from your hand, to play them at the start of your next turn" (FAQ: any number at once, played together as one start-of-turn effect before other start-of-turn effects; includes cards put in hand at cleanup start) | `TraitCleanupHandEffect` on `patient` (set-aside half) + next-turn play via the Hasty pattern | Per-copy firing suits "any number": for each firing, `SetAsideFromHand(cardID)` + append one `"patient"` token to `DurationMat` (mirroring Hasty's `DurationEffect` on the trait card, which at next Turn start — DurationEffects run before everything else at turn start — removes tokens and plays all set-aside Patient cards free, together). Cleanup-start hand arrivals (Improve trash) are included by construction (snapshot is taken at step 3b). |
+| **Reckless** — "Follow the instructions of played Reckless cards twice. When discarding one from play, return it to its pile" (FAQ: entirely, then again; still 1 card played; after-play abilities resolve once after both iterations) | `TraitPlayEffect` on `reckless` (double instructions) + `TraitPostDrawEffect` on `reckless` (return-to-pile half) | Double half: re-invoke the played card's `PlayAction(owner, opponent, kingdom)` directly inside the effect (NOT `PlayActionFromHand` — no extra Action, no re-entry, still 1 played; both iterations see "first play" state as the card file computes it). Known ordering deviation: WatchPlay watchers already fired before this second iteration (spec-mandated order), so Frigate-style after-play watchers see the play between iterations — the FAQ wants them after both. Return half via PostDraw: find the copy in `Discard`, remove it, `pile.Count++` on its supply pile. Caveats: skipped for ordered-queue piles (a queued front cannot be un-popped; a stray pile would be shadowed by the queue); if the copy was drawn into the new hand during the cleanup draw (deck emptied + discard shuffled in mid-draw), it is not in Discard and the return is missed — the alternative `CleanupEffect`-on-traited-cards route (pre-Wave-6 checklist) has no such hole but needs fields on every traitable card file, so PostDraw is the in-file route. |
+| **Shy** — "At the start of your turn, you may discard one Shy card for +2 Cards" (FAQ: one per turn) | `TraitTurnStartHandEffect` on `shy` | Per-copy firing: same once-per-turn gating problem as Friendly (plug-in marker, e.g. a LandmarkTokens key per TurnNumber). On the allowed firing: discard one Shy hand copy, `owner.Draw(2)` (a resulting shuffle fires TraitShuffle nested — entry hookDepth is 0 during this batch by design). Gate with `MayDo("shy", ...)` per Wave 5. |
+| **Tireless** — "When you discard a Tireless card from play, set it aside, and put it onto your deck at end of turn" (FAQ: mandatory; draw your next hand BEFORE putting it on your deck) | `TraitPostDrawEffect` on `tireless` | Per discarded-from-play copy: remove one copy of `cardID` (most recent) from `owner.Discard`, prepend to `owner.Deck`. FAQ satisfied by construction (step 5b is after the draw). If a CleanupEffect already moved the copy (Scheme topdeck etc.) it is excluded from the step entirely, matching the FAQ. Multiple copies topdeck in discard order (last one ends on top — split-pile ordering is the player's choice in real rules; plug-in may reorder). |
+
+### Nocturne state buy-phase returns (`player.go`)
+
+Module texts: Deluded (Module_Deluded) — "At the start of your Buy
+phase, return this, and you can't buy Actions this turn" (FAQ: a
+Deluded gained before your Buy phase applies that turn; gaining
+Actions in the Buy phase is unaffected, it is not buying). Envious
+(Module_Envious) — "At the start of your Buy phase, return this, and
+Silver and Gold make [1] this turn" (FAQ: Silver/Gold played *before*
+your Buy phase, e.g. by Storyteller, are not affected; the discount
+then applies for the rest of the turn).
+
+- **Deluded:** `PurchasePhase` entry captures
+  `deludedActive := p.Deluded; if deludedActive { p.Deluded = false }`
+  before anything else. The card-buy loop skips priorities whose card
+  `HasType(CardTypeAction)` while `deludedActive` (treasures/victory
+  buys, landscape Event/Project buys, and all *gains* are unaffected —
+  buying is the only restriction). Because the clear happens at
+  entry, Deluded is returned even on the debt-blocked / no-buy /
+  nil-priorities exits (their loop never runs, so nothing is blocked
+  that phase — the state is still returned, as printed).
+  **Interaction with the cleanup draw-3 (pre-existing Wave-6
+  approximation, retained):** the draw-3 read at cleanup step 5 sees
+  the flag only when Deluded is still held at cleanup (gained after
+  this turn's buy phase, e.g. in the Night phase). The normal
+  sequence — Deluded gained during the opponent's turn or your Action
+  phase — is: cleanup draw-3 at the end of the *gaining* turn, then
+  the Deluded hand is played on your next turn, whose buy phase
+  returns Deluded and blocks Action buys. The printed Deluded text
+  has no draw-3 component; that read site remains the Wave-6
+  approximation and is unchanged this wave.
+- **Envious:** the discount in `playTreasureFromHand` (−$1 per
+  Silver/Gold copy, floored at $0) is unchanged; the flag now clears
+  at the **end of `endOfBuyPhase`** (`if p.Envious { p.Envious =
+  false }`, which runs exactly once per `PurchasePhase` on every exit
+  path). Clearing at the end rather than at entry is deliberate for
+  this engine's phase model: `PlayTreasures` runs *before*
+  `PurchasePhase` in `Turn()`, so treasures played this turn — and
+  any Silver/Gold played through `playTreasureFromHand` during the
+  buy phase itself — are still discounted, mapping the printed
+  "[Buy-phase start .. end of turn]" window onto "[PlayTreasures ..
+  endOfBuyPhase]". Accepted deviation: a Silver/Gold played from a
+  post-buy-phase effect (Night phase, an EndOfBuy project effect
+  after the clear) is undiscounted, and a Storyteller-style
+  Action-phase treasure play IS discounted here (in real rules it
+  would not be, since Envious has not been returned yet) — both are
+  phase-model artifacts, documented rather than modelled.
+- **Lost in the Woods** (Module_Lost_in_the_Woods): unchanged — no
+  engine read site; the start-of-turn discard-for-Boon remains Fool's
+  plug-in logic (`owner.LostInTheWoods` checked directly). It stays
+  held turn after turn until another player takes it with Fool, per
+  its FAQ; the engine neither returns nor clears it.
+
+### Inherited setup (`setupStartingDecks`, `game.go`)
+
+RunGame order verified unchanged: `RestrictToKingdom` → Bane →
+`InitOrderedPiles` → **`selectTraitsForGame`** → landscapes →
+`setupStartingDecks`, so inherited-traited piles are known when
+starting decks are built (no reordering needed). After both players'
+`Initialize`/`InitializeVariant` completes, `applyInheritedTraitSetup`
+runs for each pile traited `"inherited"` (sorted pile IDs;
+`inheritedTraitedPiles`): for each player with `Cards["estate"] > 0`,
+remove one Estate (Discard most-recent → Deck front-first → Hand;
+`Cards["estate"]--` only on a successful removal), then take one copy
+of the traited card: `Gain` (to discard, supply decremented) when
+`PileAvailable`, else `addToDiscard` (no supply change). The replaced
+Estate goes to the box (Estate pile untouched — starting Estates
+bypass it in `Initialize` anyway). Split piles: the trait is recorded
+under both halves, so the bottom half is skipped when the top is also
+inherited-traited — one Estate replaced per player total (both
+2-player copies come from the top half, matching real turn-order
+dealing). Setup bookkeeping mirrors the Heirloom/Shelter path:
+`EmptyPilesTo`/`GameState` are snapshotted and restored (a setup take
+never ends the game). Documented deviations from the real
+pre-shuffle replacement: (1) the Estate is removed from wherever it
+sits AFTER Initialize's shuffle + draw, and the replacement lands in
+the discard pile (real: chosen starting card swapped before shuffle,
+so position is uniform-random); (2) only Estates are replaced — a
+Shelter starting deck (no Estate) is skipped, though real Inherited
+may replace any starting card; (3) the take is not a gain: the `Gain`
+is made under `hookDepth` (OnGain/WatchGain/TraitGain suppressed,
+matching the FAQ "never gained") and its `GainedThisTurn` entry is
+rolled back, though `addToDiscard` delivery matches a Gain's zone.
+
+### Tests
+
+`internal/core/wave7_test.go`: trait watcher zone (WatchGain dedup +
+`owner == other == actor` on both standalone and opponent-known
+gains, WatchTrash through the zone, untraited kingdom silent);
+TraitTurnStartHand per-copy at Turn (Duration → trait → Reserve
+order); TraitCleanupHand before discard (moved copies survive and
+are drawn; discard pile still empty at fire time); TraitShuffle
+distinct-sorted once per pile ID with the copy moved to deck top, and
+nil-kingdom silence; TraitPostDraw after the draw (hand already 5 at
+fire time, copy topdecked from discard, DurationMat-retained copies
+excluded); TraitPlay order (WatchPlay → trait → Reserve) and
+traited-only firing; the hookDepth entry-skip guard + no-leak;
+Deluded buy-phase return (Action buys blocked one phase, treasures
+fine, cleared even on the debt exit); Envious discount through
+PlayTreasures then clear at end of buy phase; Inherited replacement
+via a direct `setupStartingDecks` call (Estates 3→2, inherited copy
+in discard, supply −2, no GainedThisTurn pollution, game-end counters
+untouched).
