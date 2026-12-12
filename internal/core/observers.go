@@ -38,8 +38,10 @@ import "sort"
 //     GainToTopDeck, GainToExile (gain), trashCardFromHand (trash; there
 //     is no central non-hand trash helper — direct kingdom.AddTrash
 //     calls in card files bypass watchers exactly as they bypass
-//     OnTrashEffect), and PurchasePhase buys (buy). Direct addToDiscard
-//     calls bypass gain watchers just as they bypass OnGainEffect.
+//     OnTrashEffect), PurchasePhase buys (buy), discardCardFromHand /
+//     DiscardHand (Wave-6 discard), and PlayActionFromHand / shadow
+//     plays (Wave-6 play). Direct addToDiscard calls bypass gain
+//     watchers just as they bypass OnGainEffect.
 
 type watchSelector func(*Card) func(owner, other *Player, kingdom *Kingdom, id string)
 
@@ -58,6 +60,28 @@ func fireWatchTrash(k *Kingdom, actor, opponent *Player, trashedID string) {
 func fireWatchBuy(k *Kingdom, actor, opponent *Player, boughtID string) {
 	fireWatch(k, actor, opponent, boughtID, func(c *Card) func(owner, other *Player, kingdom *Kingdom, id string) {
 		return c.WatchBuyEffect
+	})
+}
+
+// fireWatchDiscard is the Wave-6 discard counterpart: it fires from
+// discardCardFromHand (after OnDiscardEffect) and DiscardHand for
+// watchers in either player's zones (same scan/dedup/guard as the
+// other watchers). DiscardHand has no opponent, so only the actor's
+// zones are scanned there (other == owner for those watchers).
+func fireWatchDiscard(k *Kingdom, actor, opponent *Player, discardedID string) {
+	fireWatch(k, actor, opponent, discardedID, func(c *Card) func(owner, other *Player, kingdom *Kingdom, id string) {
+		return c.WatchDiscardEffect
+	})
+}
+
+// fireWatchPlay is the Wave-6 play counterpart: it fires after a
+// successful action play (PlayActionFromHand and shadow-from-deck
+// plays), once FirstActionPlayedID has been updated, for watchers in
+// either player's zones — including the owner's Projects zone
+// (Citadel pattern).
+func fireWatchPlay(k *Kingdom, actor, opponent *Player, playedID string) {
+	fireWatch(k, actor, opponent, playedID, func(c *Card) func(owner, other *Player, kingdom *Kingdom, id string) {
+		return c.WatchPlayEffect
 	})
 }
 

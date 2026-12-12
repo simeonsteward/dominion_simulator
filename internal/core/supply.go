@@ -50,13 +50,22 @@ type Kingdom struct {
 	Hexes               []string `json:"hexes"`
 	Landscapes          []string `json:"landscapes"`
 	ActivatedProphecies []string `json:"activated_prophecies"`
-	hookDepth           int
-	boonDeckOK          bool
-	hexDeckOK           bool
+	// Traits (Wave 6, Plunder) maps a supply pile ID to the trait ID
+	// attached to that pile for the whole game (empty until
+	// selectTraitsForGame assigns any; see game.go). A trait's cost
+	// modifier is read through EffectiveCost; its gain/buy effects fire
+	// from fireTraitGain/fireTraitBuy below. Keys are normalized
+	// (lowercase) pile IDs; for Empires split piles the trait is
+	// recorded under BOTH halves (wiki: a trait on a split pile affects
+	// all of its cards).
+	Traits     map[string]string `json:"traits"`
+	hookDepth  int
+	boonDeckOK bool
+	hexDeckOK  bool
 }
 
 func NewKingdom(numPlayers int) *Kingdom {
-	k := &Kingdom{Supply: map[string]*SupplyPile{}, Trash: map[string]int{}, EmptyPilesTo: 3, GameState: GameNotOver, OrderedQueues: map[string][]string{}, Boons: []string{}, Hexes: []string{}, Landscapes: []string{}, ActivatedProphecies: []string{}}
+	k := &Kingdom{Supply: map[string]*SupplyPile{}, Trash: map[string]int{}, EmptyPilesTo: 3, GameState: GameNotOver, OrderedQueues: map[string][]string{}, Boons: []string{}, Hexes: []string{}, Landscapes: []string{}, ActivatedProphecies: []string{}, Traits: map[string]string{}}
 	k.Initialize(numPlayers)
 	return k
 }
@@ -85,6 +94,9 @@ func (k *Kingdom) Initialize(numPlayers int) {
 	}
 	if k.OrderedQueues == nil {
 		k.OrderedQueues = map[string][]string{}
+	}
+	if k.Traits == nil {
+		k.Traits = map[string]string{}
 	}
 	numVictoryCards := 8
 	if numPlayers > 2 {
@@ -268,7 +280,7 @@ func (k *Kingdom) Initialize(numPlayers int) {
 			continue
 		}
 		card := cardRegistry[cardID]
-		if card.HasType(CardTypeEvent) || card.HasType(CardTypeProject) || card.HasType(CardTypeLandmark) || card.HasType(CardTypeWay) || card.HasType(CardTypeProphecy) {
+		if card.HasType(CardTypeEvent) || card.HasType(CardTypeProject) || card.HasType(CardTypeLandmark) || card.HasType(CardTypeWay) || card.HasType(CardTypeProphecy) || card.HasType(CardTypeTrait) {
 			continue
 		}
 		if count, ok := overrides[cardID]; ok {
@@ -376,4 +388,97 @@ func (k *Kingdom) IsLandscape(id string) bool {
 		}
 	}
 	return false
+}
+
+// TraitOf returns the trait ID attached to pileID in this kingdom
+// (Kingdom.Traits, Wave 6) and whether one is attached. IDs are
+// normalized to lowercase. A nil kingdom, a nil Traits map, or an
+// empty recorded trait ID all report no trait.
+func (k *Kingdom) TraitOf(pileID string) (string, bool) {
+	if k == nil || len(k.Traits) == 0 {
+		return "", false
+	}
+	traitID, ok := k.Traits[normalizeSetupID(pileID)]
+	if !ok || traitID == "" {
+		return "", false
+	}
+	return traitID, true
+}
+
+// EffectiveCost returns the coin cost of cardID in this kingdom: its
+// printed Cost plus the TraitCostMod of the trait attached to its pile
+// (Kingdom.Traits), clamped at 0. With no trait (or an unregistered
+// trait ID) it is exactly the printed Cost. The trait modifier applies
+// to the coin cost only: PotionCost and DebtCost are never adjusted
+// here (callers keep using the card's own PotionCost/DebtCost fields,
+// mirroring the wiki Cheap FAQ: "This doesn't reduce non-[] like [P]
+// and [D]"). Unknown card IDs return 0 rather than panicking, and a
+// nil kingdom returns the printed cost. Player-level CostReduction is
+// NOT included: PurchasePhase subtracts it afterwards, i.e.
+// max(0, EffectiveCost(id) - p.CostReduction).
+func (k *Kingdom) EffectiveCost(cardID string) int {
+	id := normalizeSetupID(cardID)
+	if !IsCard(id) {
+		return 0
+	}
+	card := MustCard(id)
+	if k == nil {
+		return card.Cost
+	}
+	traitID, ok := k.TraitOf(id)
+	if !ok || !IsCard(traitID) {
+		return card.Cost
+	}
+	cost := card.Cost + MustCard(traitID).TraitCostMod
+	if cost < 0 {
+		return 0
+	}
+	return cost
+}
+
+// fireTraitGain invokes the TraitGainEffect of the trait attached to
+// gainedID's pile, once per gained copy (n), guarded by k.hookDepth
+// exactly like fireOnGain (see hooks.go): while any On*/Watch*/Trait*
+// hook is firing, nested trait firings are skipped (the gain itself
+// still lands). No trait, an unregistered trait, or a nil effect
+// fires nothing. Called from gainInternal and the GainTo* paths after
+// OnGainEffect and WatchGainEffect.
+func fireTraitGain(k *Kingdom, owner, opponent *Player, gainedID string, n int) {
+	if k == nil || owner == nil || k.hookDepth > 0 || n <= 0 {
+		return
+	}
+	traitID, ok := k.TraitOf(gainedID)
+	if !ok || !IsCard(traitID) {
+		return
+	}
+	fn := MustCard(traitID).TraitGainEffect
+	if fn == nil {
+		return
+	}
+	k.hookDepth++
+	defer func() { k.hookDepth-- }()
+	for i := 0; i < n; i++ {
+		fn(owner, opponent, k, gainedID)
+	}
+}
+
+// fireTraitBuy invokes the TraitBuyEffect of the trait attached to
+// boughtID's pile, once per buy, guarded by k.hookDepth like
+// fireOnBuy. Called from PurchasePhase alongside OnBuyEffect (after
+// it and the buy watchers). See fireTraitGain for the guard contract.
+func fireTraitBuy(k *Kingdom, owner, opponent *Player, boughtID string) {
+	if k == nil || owner == nil || k.hookDepth > 0 {
+		return
+	}
+	traitID, ok := k.TraitOf(boughtID)
+	if !ok || !IsCard(traitID) {
+		return
+	}
+	fn := MustCard(traitID).TraitBuyEffect
+	if fn == nil {
+		return
+	}
+	k.hookDepth++
+	defer func() { k.hookDepth-- }()
+	fn(owner, opponent, k, boughtID)
 }

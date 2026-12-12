@@ -135,6 +135,53 @@ type Card struct {
 	// PlayViaWay does not consume an Action itself (the caller manages
 	// Actions; see landscapes.go).
 	WayEffect func(owner, opponent *Player, kingdom *Kingdom, actionID string)
+	// HasCoinInText (Wave 6) marks an Action card whose printed text
+	// contains a +$ amount (wiki Capitalism rule: only "+[] amounts in
+	// their text", not a bare [] amount). The plug-in sets it per card
+	// from the card's module text; with no Capitalism project it has no
+	// effect. See playAsTreasure / PlayTreasures in player.go.
+	HasCoinInText bool
+	// Trait* fields (Wave 6, Plunder Traits): these live on the TRAIT
+	// card (registered with CardTypeTrait by the plug-in pass), not on
+	// the pile card they are attached to. Kingdom.Traits maps a pile ID
+	// to a trait ID for the whole game (see Kingdom.EffectiveCost,
+	// TraitOf, and selectTraitsForGame in game.go).
+	//
+	// TraitCostMod is added to the coin cost of the pile this trait is
+	// attached to (see Kingdom.EffectiveCost); 0 for non-traits. It
+	// applies to the coin cost only: PotionCost/DebtCost are unchanged,
+	// and EffectiveCost never goes below 0.
+	TraitCostMod int
+	// TraitGainEffect fires once per copy gained from the traited pile,
+	// after the gained card's OnGainEffect and any WatchGain watchers
+	// (see fireTraitGain in supply.go). Guarded by Kingdom.hookDepth
+	// like the other On* hooks. owner is the player who gained,
+	// opponent is nil for standalone Gain* paths.
+	TraitGainEffect func(owner, opponent *Player, kingdom *Kingdom, gainedID string)
+	// TraitBuyEffect fires once when the traited pile is bought in
+	// PurchasePhase, alongside OnBuyEffect (after it and the buy
+	// watchers; see fireTraitBuy in supply.go). A buy therefore fires
+	// both TraitGainEffect (via the gain) and TraitBuyEffect — they are
+	// distinct events, matching e.g. Rich (gain) vs Pious (buy).
+	TraitBuyEffect func(owner, opponent *Player, kingdom *Kingdom, boughtID string)
+	// WatchDiscardEffect is a discard OBSERVER hook (Wave 6), the
+	// discard counterpart of WatchGainEffect: it fires from the central
+	// discard paths (discardCardFromHand, DiscardHand) for watchers in
+	// either player's zones (see observers.go). owner is the WATCHER,
+	// other is the player who discarded. It fires AFTER the copies have
+	// landed in the discard pile, so it cannot express a replacement
+	// ("gain Silvers instead of discarding") — see docs/mechanics-hooks.md
+	// Wave 6. Guarded by Kingdom.hookDepth via the shared watch dispatch.
+	WatchDiscardEffect func(owner, other *Player, kingdom *Kingdom, discardedID string)
+	// WatchPlayEffect is a play OBSERVER hook (Wave 6): it fires after a
+	// successful PlayActionFromHand play (and shadow-from-deck action
+	// plays), once Player.FirstActionPlayedID has been updated, for
+	// watchers in either player's zones — notably the owner's Projects
+	// zone (Citadel pattern; see observers.go). owner is the WATCHER,
+	// other is the player who played. Night plays and Capitalism
+	// buy-phase plays do not fire it. Guarded by Kingdom.hookDepth via
+	// the shared watch dispatch.
+	WatchPlayEffect func(owner, other *Player, kingdom *Kingdom, playedID string)
 }
 
 func (c *Card) HasType(t CardType) bool {

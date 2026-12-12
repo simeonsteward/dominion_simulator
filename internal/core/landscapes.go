@@ -106,6 +106,41 @@ func (k *Kingdom) LandscapeIDsOfType(t CardType) []string {
 	return out
 }
 
+// AddLandmarkToken adds n to p's token count for landmark id
+// (Player.LandmarkTokens, Wave 6): the map is initialized lazily, ids
+// are normalized to lowercase, and the count floors at 0 (a count
+// reaching 0 deletes the entry, which LandmarkTokenCount reads as 0).
+// A nil player or empty id is a no-op. For landmark pools (Aqueduct
+// pattern): plug-in watchers/score functions add here and read via
+// LandmarkTokenCount.
+func AddLandmarkToken(p *Player, id string, n int) {
+	if p == nil {
+		return
+	}
+	id = normalizeSetupID(id)
+	if id == "" {
+		return
+	}
+	if p.LandmarkTokens == nil {
+		p.LandmarkTokens = map[string]int{}
+	}
+	count := p.LandmarkTokens[id] + n
+	if count <= 0 {
+		delete(p.LandmarkTokens, id)
+		return
+	}
+	p.LandmarkTokens[id] = count
+}
+
+// LandmarkTokenCount returns p's token count for landmark id, or 0 for
+// a nil player / unknown landmark. See AddLandmarkToken.
+func LandmarkTokenCount(p *Player, id string) int {
+	if p == nil {
+		return 0
+	}
+	return p.LandmarkTokens[normalizeSetupID(id)]
+}
+
 // PlayViaWay plays an action card via a Way's alternative mode: if
 // wayID is a registered card with a WayEffect, it calls
 // WayEffect(owner, opponent, kingdom, actionID) and returns true.
