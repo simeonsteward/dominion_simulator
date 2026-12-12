@@ -705,7 +705,7 @@ func registerEmpiresCards() {
 	RegisterCard(&Card{ID: "wild_hunt", Name: "Wild Hunt", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		defaultMode := "draw"
 		if kingdom != nil && kingdom.PileCounter("wild_hunt") >= 3 &&
-			kingdom.Supply["estate"] != nil && kingdom.Supply["estate"].Count > 0 {
+			kingdom.PileAvailable("estate") {
 			defaultMode = "estate"
 		}
 		if owner.ChooseMode("wild_hunt", opponent, kingdom, defaultMode) == "estate" {
@@ -824,7 +824,7 @@ func registerEmpiresCards() {
 	// gains inside this hook do not refire OnGainEffect (hookDepth).
 	RegisterCard(&Card{ID: "sprawling_castle", Name: "Sprawling Castle", Cost: 8, Types: cardTypes(CardTypeVictory), Points: func(*Player) int { return 4 }, OnGainEffect: func(owner, _ *Player, kingdom *Kingdom) {
 		empiresGroundskeeperGainCheck(owner)
-		if kingdom != nil && kingdom.Supply["duchy"] != nil && kingdom.Supply["duchy"].Count > 0 {
+		if kingdom != nil && kingdom.PileAvailable("duchy") {
 			_ = owner.Gain(kingdom, "duchy", 1)
 			return
 		}
@@ -901,7 +901,7 @@ func empiresCheapestCastle(kingdom *Kingdom) string {
 		return ""
 	}
 	for _, id := range empiresCastleIDs {
-		if pile := kingdom.Supply[id]; pile != nil && pile.Count > 0 {
+		if kingdom.PileAvailable(id) {
 			return id
 		}
 	}
@@ -1224,8 +1224,7 @@ func empiresBestSupplyAction(owner *Player, kingdom *Kingdom) string {
 		if id == "overlord" {
 			return false
 		}
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 || !IsCard(id) {
+		if !kingdom.PileAvailable(id) || !IsCard(id) {
 			return false
 		}
 		card := MustCard(id)
@@ -1238,12 +1237,7 @@ func empiresBestSupplyAction(owner *Player, kingdom *Kingdom) string {
 			}
 		}
 	}
-	ids := make([]string, 0, len(kingdom.Supply))
-	for id := range kingdom.Supply {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
+	for _, id := range kingdom.candidateSupplyIDs() {
 		if eligible(id) {
 			return id
 		}
@@ -1455,8 +1449,8 @@ func registerEmpiresLandscapes() {
 			return
 		}
 		best, bestCost := "", -1
-		for id, pile := range kingdom.Supply {
-			if pile == nil || pile.Count <= 0 || !IsCard(id) {
+		for _, id := range kingdom.candidateSupplyIDs() {
+			if !kingdom.PileAvailable(id) || !IsCard(id) {
 				continue
 			}
 			if card := MustCard(id); card.HasType(CardTypeVictory) && (card.Cost > bestCost || (card.Cost == bestCost && id < best)) {
@@ -1791,7 +1785,7 @@ func registerEmpiresLandscapes() {
 			if n <= 0 || !IsCard(id) || MustCard(id).HasType(CardTypeVictory) {
 				continue
 			}
-			if pile := kingdom.Supply[id]; pile != nil && pile.Count == 0 {
+			if kingdom.pileIsEmpty(id) {
 				score += n
 			}
 		}

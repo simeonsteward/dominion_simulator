@@ -1337,14 +1337,14 @@ func adventuresCountInPlay(owner *Player, t CardType) int {
 // Silver, then Copper, then the highest-cost remaining Treasure pile.
 func adventuresBestTreasure(kingdom *Kingdom) string {
 	for _, pref := range []string{"gold", "silver", "copper"} {
-		if pile := kingdom.Supply[pref]; pile != nil && pile.Count > 0 {
+		if kingdom.PileAvailable(pref) {
 			return pref
 		}
 	}
 	best := ""
 	bestCost := -1
-	for id, pile := range kingdom.Supply {
-		if pile.Count <= 0 {
+	for _, id := range kingdom.candidateSupplyIDs() {
+		if !kingdom.PileAvailable(id) || !IsCard(id) {
 			continue
 		}
 		card := MustCard(id)

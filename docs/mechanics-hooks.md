@@ -849,3 +849,207 @@ from Restrict, front-only availability/gain for all four group kinds,
 split top-segment gating, empty-queue-counts-once, PurchasePhase and
 gain-picker integration, nil-rng determinism, idempotent re-init,
 no-init legacy behaviour, RunGame smoke on a Knights seed).
+
+## Supply consistency sweep + setup completion (coordinator pass)
+
+Closes the remaining setup/supply gaps left by the ordered-piles
+landing. New tests: `internal/core/setup_consistency_test.go`. No
+existing test needed changes: `KingdomPileIDs` shrinkage (split
+bottoms) and Divine Wind's bottom-pile addition broke no pinned
+expectations (checked across the full suite).
+
+### 1. Supply-direct readers swept onto the ordered helpers
+
+Every `\.Supply\[` availability/count read in `internal/core`
+(`cards_*.go`, `mechanics.go`, `common.go`, `player.go`) was
+classified. Availability reads now use `Kingdom.PileAvailable`
+(front-only for queued cards — never `PileCountFor`, which counts
+buried copies); pile enumeration for gain/buy pickers now uses
+`Kingdom.candidateSupplyIDs()` (Supply IDs ∪ queue fronts, sorted)
+instead of ranging `Supply`. Kingdoms without queues behave
+identically (helpers fall back to `Supply`), which the full suite
+proves. Two new unexported helpers in `ordered.go` support the
+sweep: `pileIsEmpty(id)` (queue-aware "pile exists and is empty":
+whole queue empty for split piles, not just the top segment) and
+`clearOrderedGroup(group)` (deletes a queue incl. tombstone so
+`InitOrderedPiles` can rebuild it; see Divine Wind below).
+
+Changed sites (by file / function):
+
+- `cards_adventures.go` — `adventuresBestTreasure`: gold/silver/
+  copper prefs and the highest-cost-Treasure fallback enumeration.
+- `cards_allies.go` — `alliesCheaperSharingTypeCard` (Barbarian)
+  priority + fallback; `alliesGainCheaperNonVictory` eligibility +
+  fallback; Swap's gain picker (priority + fallback); Acolyte's
+  Augur gain (priority + fallback).
+- `cards_cornucopia.go` — Jester's gain-copy-if-available check.
+- `cards_empires.go` — Wild Hunt's Estate mode check; Sprawling
+  Castle's Duchy check; `empiresCheapestCastle`;
+  `empiresBestSupplyAction` eligibility + fallback ID list;
+  Salt the Earth's most-expensive-Victory enumeration; Tower's
+  empty-pile test (now `pileIsEmpty`).
+- `cards_intrigue.go` — Lurker's trash-from-supply pick. Side
+  effect: iterating sorted candidates makes the pick deterministic
+  (it used to range the Supply map).
+- `cards_menagerie_expansion.go` — `menagerieChooseExileFromSupply`
+  (silver/gold prefs + fallback), `menagerieChooseActionFromSupply`
+  (priority + fallback), Populate (snapshot of candidate piles
+  before gaining, so a queue contributes only its front once).
+- `cards_nocturne.go` — Locusts Hex's cheaper-sharing-type gain
+  enumeration; Exorcist's spirit gain; Tragic Hero's
+  gold/silver/copper fallback.
+- `cards_plunder.go` — `plunderChooseTreasureGain` and
+  `plunderChooseActionGain` (priority + fallback; their explicit
+  Loot exclusion is unchanged); Cabin Boy's `durationAvailable` +
+  fallback; Search's pile-emptying watcher (now `pileIsEmpty`, so a
+  split top-segment emptying does not fire it); Tools' gain check.
+- `cards_risingsun.go` — `risingsunGainMoreThanCoin` (Change) fallback
+  enumeration; `risingsunGainActionToHand` (Kind Emperor) priority +
+  fallback; Kitsune's silver-availability check; Receive Tribute's
+  Action candidate enumeration.
+- `cards_seaside.go` — Ambassador's return-to-pile write only gained
+  a nil-pile guard (see Kept).
+
+New/changed fallback enumerations also gained an `IsCard` guard
+where the old code called `MustCard` on raw Supply IDs; identical
+on registered piles, panic-safe on manual piles.
+
+Kept sites (raw pile reads/writes are semantically required):
+
+- Return-to-pile writes: Swap (`pile.Count++` / create pile Count
+  1), Madman (`cards_darkages.go`), Snake Witch
+  (`cards_risingsun.go`), Ambassador (`cards_seaside.go`, now
+  nil-guarded — a returned queued card has no pile and the copy
+  vanishes rather than panicking). Queue membership still wins
+  over any stray pile these create.
+- Counter-destination pickers/seeding (counters live on
+  `SupplyPile`; queued piles have none, so these pickers must only
+  choose real piles): Family of Inventors' token pick
+  (`cards_allies.go`), `empiresTaxChosenPile` and both
+  `empiresTaxSeed` loops (`cards_empires.go`).
+- `plunderGainLoot`'s lazy per-type Loot piles (`cards_plunder.go`):
+  only reached when no `"loot"` queue exists (queue path unchanged
+  above it); the lazy creation/count logic is its semantics.
+- `risingsunDivineWindSeed`'s Count/Counter mixing (now also mixes
+  queue group keys + contents, sorted — seed unchanged for
+  queue-less kingdoms) and `risingsunDivineWind`'s prune/add
+  construction loops.
+- `emptyPileCount` (`mechanics.go`): already queue-aware (Supply
+  piles at Count ≤ 0 plus empty queues); no `PileCountFor`
+  equivalent can distinguish "absent" from "empty".
+- `SortedSupplyIDs` (`common.go`): its contract is *every* pile ID
+  including empty piles; gainable-candidate enumeration uses
+  `candidateSupplyIDs` directly at the rewired sites.
+- `player.go`: no `.Supply[` sites existed (`PurchasePhase` and
+  `chooseBuyUpToCost` already used `PileAvailable`).
+  `PileCount(id) > 0` sites that remain (Baker/Importer setup
+  bonuses, `InitializeVariant` heirloom/shelter gains) read
+  non-queued piles only and are unchanged.
+
+### 2. Divine Wind queue rebuild (`cards_risingsun.go`)
+
+`risingsunDivineWind` now handles queued kingdoms. On a kingdom
+that ever built queues (`len(OrderedQueues) > 0` at activation):
+
+- Before re-init, the affected groups are cleared via
+  `clearOrderedGroup`: `"knights"` and every split-pile group
+  (tombstones included — clearing is the force-reinit path, since
+  `InitOrderedPiles` skips groups already in the map). A cleared
+  tombstone restores its `EmptyPilesTo` slot like any deleted
+  empty slot.
+- The re-deal adds split bottom piles alongside selected tops
+  (mirroring Restrict), and re-added Knight piles are then
+  collapsed by a re-run of `InitOrderedPiles` seeded
+  `dwSeed^0x0dd0` (the RunGame order-seed shape).
+- `"ruins"` and `"loot"` queues are *not* cleared: those piles stay
+  per the wiki FAQ, so part-drained queues stay part-drained and
+  no fresh Ruins piles are added while a ruins queue exists (they
+  would be stray shadowed piles). With no ruins queue, the usual
+  add-if-missing piles form a fresh queue on re-init.
+- The stale `Kingdom.BaneID` is cleared with the pruned Bane pile
+  (new piles' printed Setup, Bane included, still not run).
+
+Queue-less kingdoms keep the legacy per-card behaviour bit-for-bit
+(opt-in model unchanged). Tests assert full queue/Supply
+consistency after activation (fresh and tombstone cases) and
+identical deals for identical pre-activation states.
+
+### 3. Heirloom + Shelter setup in RunGame (`game.go`/`setup.go`)
+
+New ID lists in `setup.go`: `NocturneKingdomIDs` (33, incl.
+werewolf; heirlooms/extras excluded), `DarkAgeKingdomIDs` (34;
+knights/ruins/shelters/spoils/madman/mercenary excluded),
+`HeirloomPileIDs` (7), `ShelterPileIDs` (3).
+
+`setupStartingDecks(k, seed, p1, p2)` (called by RunGame after
+Restrict → Bane → InitOrderedPiles → landscapes, before play;
+tests call it directly) detects presence from the
+post-Restrict supply/queues (`PileCountFor > 0`, Bane pile
+excluded) and applies the rules. Real Dominion setup choices are
+players' choices; here they are randomized in-sim, seeded:
+
+- Any Nocturne pile ∈ kingdom → seeded Heirloom pick
+  (`seed^0x48454952` over `HeirloomPileIDs`); its pile is topped
+  up to ≥14 copies (2×7; Restrict pruned the NonSupply pile, so it
+  is re-added at 14 when missing/short) and both players use
+  `InitializeVariant(k, heirloom, shelters)`.
+- Any Dark Ages pile ∈ kingdom **and** a seeded flip
+  (`seed^0x51E175`, 50%) → all three Shelters replace the starting
+  Estates; each shelter pile is topped up to ≥2 copies (2×1) when
+  missing/short.
+- Neither → plain `Initialize` (unchanged behaviour). Shelters
+  without an Heirloom use `InitializeVariant(k, "", shelters)`.
+
+`EmptyPilesTo`/`GameState` are snapshotted around the variant
+gains and restored: the setup takes exactly empty the topped-up
+piles (14−14, 2−2), and a starting-deck take must not end the game
+(plain `Initialize` likewise bypasses the Estate pile). Caveat:
+the emptied heirloom/shelter piles then sit at Count 0, so
+`emptyPileCount`-based effects (City-style) count them as empty
+piles from turn 1. Presence detection caveat: a pile added by
+`selectLandscapesForGame` (Approaching Army's fallback Attack
+pile) also counts as "in the kingdom" for these heuristics.
+
+### 4. Young Witch Bane (`game.go`, `Kingdom.BaneID` in `supply.go`)
+
+`setupYoungWitchBane(k, seed, selected)` runs in RunGame after
+Restrict and before `InitOrderedPiles`. When
+`PileCount("young_witch") > 0`, candidates are the
+`KingdomPileIDs()` costing $2/$3 outside the selected set (Basics,
+potion, NonSupply piles, landscapes and split bottoms already
+excluded by the pool), picked seeded (`seed^0xBA3E`, sorted pool);
+the pick gets `addSupply(bane, 10)` and `Kingdom.BaneID`
+(`json:"bane_id"`) records it. Young Witch's effect is unchanged —
+the Bane is only the extra buyable pile + record (the real
+"cannot buy the Bane" clause is not enforced). Caveats: a split
+top picked as Bane stays a normal pile (bottom pruned, so no
+queue); Bane picks whose required extras exist in real setup
+(page/peasant stages, hermit→Madman, urchin→Mercenary) do not get
+those extras added.
+
+### 5. Split piles occupy one selection slot (`setup.go`)
+
+`KingdomPileIDs()` now excludes the five split bottoms
+(`splitBottomPileIDs`: rocks, plunder, fortune, emporium,
+bustling_village — synced to `splitPilePairs` in `ordered.go` and
+test-checked); only each pair's top card is selectable.
+`RestrictToKingdom` keeps the bottom pile as a required extra
+(whenever the top is in selected ∪ extras), so `InitOrderedPiles`
+forms the `[top×5, bottom×5]` queue. A bottom listed directly
+(legacy/manual selections) is still kept as an effective ID and
+stays a normal single pile without its top.
+
+### Remaining caveats
+
+- Strategy `CountInSupply` (`internal/strategy/schema.go`, not
+  touched here) now reads `Kingdom.PileCountFor` centrally, so it
+  is queue-aware: queued cards report copies remaining *anywhere*
+  in their queue, buried included (availability is still
+  front-only via `PileAvailable`).
+- Counter-bearing piles on queued groups (Tax Debt, Family of
+  Inventors tokens, return-to-pile writes) remain Supply-only by
+  design; see Kept sites above.
+- `setup.go`'s Walkthrough header deferrals for split piles/Bane
+  are updated to point at the implementations; Knights/Ruins/Loot
+  queue notes there predate `ordered.go` and are superseded by the
+  Ordered piles section above.

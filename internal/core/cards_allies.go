@@ -379,8 +379,7 @@ func alliesCheaperSharingTypeCard(gainer *Player, chooser *Player, kingdom *King
 			continue
 		}
 		card := MustCard(id)
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 || card.Cost >= limit || card.PotionCost > 0 || card.DebtCost > 0 {
+		if !kingdom.PileAvailable(id) || card.Cost >= limit || card.PotionCost > 0 || card.DebtCost > 0 {
 			continue
 		}
 		if alliesSharesType(card, trashed) && priority.Condition(gainer, chooser, kingdom) {
@@ -389,8 +388,8 @@ func alliesCheaperSharingTypeCard(gainer *Player, chooser *Player, kingdom *King
 	}
 	best := ""
 	bestCost := -1
-	for id, pile := range kingdom.Supply {
-		if pile.Count <= 0 || !IsCard(id) {
+	for _, id := range kingdom.candidateSupplyIDs() {
+		if !kingdom.PileAvailable(id) || !IsCard(id) {
 			continue
 		}
 		card := MustCard(id)
@@ -540,9 +539,8 @@ func alliesGainCheaperNonVictory(owner, opponent *Player, kingdom *Kingdom, anch
 	}
 	eligible := func(id string) bool {
 		card := MustCard(id)
-		pile := kingdom.Supply[id]
 		cost := alliesEffectiveCoinCost(owner, id)
-		return !card.HasType(CardTypeVictory) && pile != nil && pile.Count > 0 &&
+		return !card.HasType(CardTypeVictory) && kingdom.PileAvailable(id) &&
 			cost >= 0 && cost < limit
 	}
 	for _, priority := range owner.Priorities.BuyPriority {
@@ -553,7 +551,7 @@ func alliesGainCheaperNonVictory(owner, opponent *Player, kingdom *Kingdom, anch
 	}
 	best := ""
 	bestCost := -1
-	for id := range kingdom.Supply {
+	for _, id := range kingdom.candidateSupplyIDs() {
 		if !IsCard(id) || !eligible(id) {
 			continue
 		}
@@ -1125,8 +1123,7 @@ func registerAlliesCards() {
 				continue
 			}
 			card := MustCard(id)
-			pile := kingdom.Supply[id]
-			if pile == nil || pile.Count <= 0 || !card.HasType(CardTypeAction) || card.Cost > 5 || card.PotionCost > 0 || card.DebtCost > 0 {
+			if !kingdom.PileAvailable(id) || !card.HasType(CardTypeAction) || card.Cost > 5 || card.PotionCost > 0 || card.DebtCost > 0 {
 				continue
 			}
 			if priority.Condition(owner, opponent, kingdom) {
@@ -1137,8 +1134,8 @@ func registerAlliesCards() {
 		if gain == "" {
 			// Fallback: most expensive gainable different Action up to $5.
 			bestCost := -1
-			for id, pile := range kingdom.Supply {
-				if pile.Count <= 0 || id == ret || !IsCard(id) {
+			for _, id := range kingdom.candidateSupplyIDs() {
+				if !kingdom.PileAvailable(id) || id == ret || !IsCard(id) {
 					continue
 				}
 				card := MustCard(id)
@@ -1207,7 +1204,7 @@ func registerAlliesCards() {
 			for _, priority := range owner.Priorities.BuyPriority {
 				for _, id := range augurs {
 					if priority.CardID == id {
-						if pile := kingdom.Supply[id]; pile != nil && pile.Count > 0 {
+						if kingdom.PileAvailable(id) {
 							gain = id
 						}
 					}
@@ -1218,7 +1215,7 @@ func registerAlliesCards() {
 			}
 			if gain == "" {
 				for _, id := range augurs {
-					if pile := kingdom.Supply[id]; pile != nil && pile.Count > 0 {
+					if kingdom.PileAvailable(id) {
 						gain = id
 						break
 					}
@@ -2092,7 +2089,7 @@ func registerAlliesLandscapes() {
 			if !IsCard(id) || !MustCard(id).HasType(CardTypeAction) {
 				continue
 			}
-			if pile := kingdom.Supply[id]; pile != nil && pile.Count > 0 &&
+			if kingdom.PileAvailable(id) &&
 				MustCard(id).PotionCost == 0 && MustCard(id).DebtCost == 0 &&
 				(priority.Condition == nil || priority.Condition(owner, opponent, kingdom)) {
 				gain = id
@@ -2101,8 +2098,8 @@ func registerAlliesLandscapes() {
 		}
 		if gain == "" {
 			bestCost := -1
-			for id, pile := range kingdom.Supply {
-				if pile.Count <= 0 || !IsCard(id) {
+			for _, id := range kingdom.candidateSupplyIDs() {
+				if !kingdom.PileAvailable(id) || !IsCard(id) {
 					continue
 				}
 				card := MustCard(id)

@@ -10,10 +10,13 @@ func registerIntrigueCards() {
 	}})
 	RegisterCard(&Card{ID: "lurker", Name: "Lurker", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Actions += 1
-		for _, pile := range kingdom.Supply {
-			if pile.Count > 0 && MustCard(pile.CardID).HasType(CardTypeAction) {
-				_ = kingdom.RemoveFromSupply(pile.CardID, 1)
-				kingdom.AddTrash(pile.CardID, 1)
+		// Ordered queues: only fronts are trashable from the supply.
+		// Iterating candidateSupplyIDs (sorted) also makes this pick
+		// deterministic, where ranging the Supply map was not.
+		for _, id := range kingdom.candidateSupplyIDs() {
+			if kingdom.PileAvailable(id) && IsCard(id) && MustCard(id).HasType(CardTypeAction) {
+				_ = kingdom.RemoveFromSupply(id, 1)
+				kingdom.AddTrash(id, 1)
 				return
 			}
 		}

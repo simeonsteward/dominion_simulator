@@ -1,6 +1,9 @@
 package core
 
-import "sort"
+import (
+	"math/rand"
+	"sort"
+)
 
 // Dominion: Rising Sun — 25 Kingdom cards, 15 Prophecies and 10 Events.
 //
@@ -117,9 +120,8 @@ func risingsunSingletonCount(p *Player, selfID string) int {
 func risingsunGainMoreThanCoin(owner *Player, kingdom *Kingdom, minCost int) (string, bool) {
 	best := ""
 	bestCost := -1
-	for _, id := range SortedSupplyIDs(kingdom) {
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 {
+	for _, id := range kingdom.candidateSupplyIDs() {
+		if !kingdom.PileAvailable(id) || !IsCard(id) {
 			continue
 		}
 		card := MustCard(id)
@@ -387,6 +389,24 @@ func risingsunDivineWindSeed(k *Kingdom) int64 {
 			mixInt(pile.Counter)
 		}
 	}
+	// Queued piles have no Supply entries, so mix the ordered queues
+	// as well (sorted group keys, queue order preserved): two
+	// kingdoms with identical Supply but different queues must not
+	// collide. Kingdoms without queues mix nothing and keep the
+	// pre-queue seed bit-for-bit.
+	groupIDs := make([]string, 0, len(k.OrderedQueues))
+	for group := range k.OrderedQueues {
+		groupIDs = append(groupIDs, group)
+	}
+	sort.Strings(groupIDs)
+	for _, group := range groupIDs {
+		mixString(group)
+		queue := k.OrderedQueues[group]
+		mixInt(len(queue))
+		for _, id := range queue {
+			mixString(id)
+		}
+	}
 	trashIDs := make([]string, 0, len(k.Trash))
 	for id := range k.Trash {
 		trashIDs = append(trashIDs, id)
@@ -419,17 +439,36 @@ func risingsunDivineWindSeed(k *Kingdom) int64 {
 // slots no longer count toward EmptyPilesTo (wiki FAQ), so the
 // counter is restored by one per deleted empty slot (the Knights
 // group counts as one slot); GameState is left untouched, mirroring
-// RestrictToKingdom. Only the Supply is mutated: cards players
-// already own are unaffected and stay playable. Deviations: the
-// re-deal is seeded from the pre-activation supply state (Kingdom
-// has no RNG), and new piles' printed Setup (e.g. Riverboat's
-// set-aside, Young Witch's Bane) is not run — RunGame has no
-// per-pile setup step.
+// RestrictToKingdom. Cards players already own are unaffected and
+// stay playable. Deviations: the re-deal is seeded from the
+// pre-activation supply/queue state (Kingdom has no RNG), and new
+// piles' printed Setup (e.g. Riverboat's set-aside, Young Witch's
+// Bane) is not run — RunGame has no per-pile setup step.
+//
+// Ordered queues (kingdoms that called InitOrderedPiles): the
+// re-deal deletes/re-adds member piles, so the affected groups —
+// "knights" and every split pile — are cleared (including empty
+// tombstones, whose empty slot is restored to EmptyPilesTo like any
+// deleted empty slot) and InitOrderedPiles is re-run afterwards
+// with a seeded RNG (dwSeed^0x0dd0, the RunGame order-seed shape),
+// collapsing the re-added Knight piles into a fresh knights queue
+// and re-formed split piles into [top x5, bottom x5] queues. The
+// "ruins" and "loot" groups are NOT cleared: those piles stay per
+// the wiki FAQ above, so their (possibly part-drained) queues stay
+// as they are and no fresh piles are added for them. A kingdom that
+// never built queues (len(OrderedQueues) == 0) keeps the legacy
+// per-card piles exactly as before.
 func risingsunDivineWind(k *Kingdom) {
 	if k == nil || k.Supply == nil {
 		return
 	}
-	selection := SelectKingdomForSeed(risingsunDivineWindSeed(k), KingdomPileIDs(), 10)
+	dwSeed := risingsunDivineWindSeed(k)
+	selection := SelectKingdomForSeed(dwSeed, KingdomPileIDs(), 10)
+	hadQueues := len(k.OrderedQueues) > 0
+	// The old Bane pile (if any) is a Kingdom pile and is pruned
+	// below with the rest; clear the stale record with it. Printed
+	// Setup for the new piles (including a new Bane) is not run.
+	k.BaneID = ""
 
 	keep := map[string]bool{"potion": true}
 	for id := range basicSupplyPileIDs {
@@ -458,6 +497,22 @@ func risingsunDivineWind(k *Kingdom) {
 			}
 		}
 		delete(k.Supply, id)
+	}
+	// Queued kingdoms: drop the stale affected groups (see doc
+	// comment). Clearing before InitOrderedPiles re-runs at the end
+	// is what lets it rebuild them — Init skips groups already in
+	// the map, tombstones included. An emptied (tombstone) group
+	// deleted here restores its EmptyPilesTo slot like a deleted
+	// empty Supply pile above.
+	if hadQueues {
+		if _, wasEmpty := k.clearOrderedGroup("knights"); wasEmpty {
+			deletedEmpty++
+		}
+		for _, pair := range splitPilePairs {
+			if _, wasEmpty := k.clearOrderedGroup(pair[0]); wasEmpty {
+				deletedEmpty++
+			}
+		}
 	}
 	k.EmptyPilesTo += deletedEmpty
 
@@ -493,14 +548,30 @@ func risingsunDivineWind(k *Kingdom) {
 				}
 			}
 		}
+		// Split piles are one selectable slot (the top card, see
+		// KingdomPileIDs): add the bottom pile alongside, mirroring
+		// RestrictToKingdom, so InitOrderedPiles can form the
+		// [top x5, bottom x5] queue on a queued kingdom.
+		for _, pair := range splitPilePairs {
+			if pair[0] == id {
+				k.addSupply(pair[1], 10)
+			}
+		}
 	}
 	if needPotion {
 		addIfMissing("potion", 20)
 	}
 	if needLooter {
 		addIfMissing("spoils", 30)
-		for _, id := range RuinsPileIDs {
-			addIfMissing(id, 10)
+		// Ruins piles stay per the wiki FAQ: on a queued kingdom an
+		// existing "ruins" queue already represents them (adding
+		// Supply piles would create stray piles shadowed by the
+		// queue), so only add piles when no ruins queue exists —
+		// InitOrderedPiles below then forms a fresh queue from them.
+		if _, ruinsQueued := k.OrderedQueues["ruins"]; !ruinsQueued {
+			for _, id := range RuinsPileIDs {
+				addIfMissing(id, 10)
+			}
 		}
 	}
 	if needHorse {
@@ -519,6 +590,14 @@ func risingsunDivineWind(k *Kingdom) {
 			addIfMissing(id, 10)
 		}
 	}
+	// Queued kingdoms only: collapse the re-dealt member piles back
+	// into queues (fresh knights queue from the individual Knight
+	// piles above, split queues from top+bottom piles). Groups not
+	// cleared above ("ruins"/"loot") are skipped by Init's
+	// already-present guard and stay untouched.
+	if hadQueues {
+		k.InitOrderedPiles(rand.New(rand.NewSource(dwSeed ^ 0x0dd0)))
+	}
 }
 
 // risingsunGainActionToHand gains any Action card to the owner's hand
@@ -536,8 +615,7 @@ func risingsunGainActionToHand(owner, opponent *Player, kingdom *Kingdom) bool {
 			if !IsCard(id) {
 				continue
 			}
-			pile := kingdom.Supply[id]
-			if pile == nil || pile.Count <= 0 || !isAction(MustCard(id)) {
+			if !kingdom.PileAvailable(id) || !isAction(MustCard(id)) {
 				continue
 			}
 			if priority.Condition == nil || priority.Condition(owner, opponent, kingdom) {
@@ -548,14 +626,8 @@ func risingsunGainActionToHand(owner, opponent *Player, kingdom *Kingdom) bool {
 	}
 	if chosen == "" {
 		bestCost := -1
-		ids := make([]string, 0, len(kingdom.Supply))
-		for id := range kingdom.Supply {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			pile := kingdom.Supply[id]
-			if pile == nil || pile.Count <= 0 {
+		for _, id := range kingdom.candidateSupplyIDs() {
+			if !kingdom.PileAvailable(id) || !IsCard(id) {
 				continue
 			}
 			card := MustCard(id)
@@ -759,7 +831,7 @@ func registerRisingsunCards() {
 		if hasOtherAction {
 			defaultFirst = "actions"
 		}
-		silverAvailable := kingdom != nil && kingdom.Supply["silver"] != nil && kingdom.Supply["silver"].Count > 0
+		silverAvailable := kingdom != nil && kingdom.PileAvailable("silver")
 		defaultSecond := "silver"
 		if !silverAvailable && opponent != nil && !AttackBlocked(opponent) {
 			defaultSecond = "curse"
@@ -1524,8 +1596,8 @@ func registerRisingsunPropheciesAndEvents() {
 			inPlay[id] = true
 		}
 		candidates := make([]string, 0)
-		for id, pile := range kingdom.Supply {
-			if pile == nil || pile.Count <= 0 || inPlay[id] || !IsCard(id) {
+		for _, id := range kingdom.candidateSupplyIDs() {
+			if !kingdom.PileAvailable(id) || inPlay[id] || !IsCard(id) {
 				continue
 			}
 			if MustCard(id).HasType(CardTypeAction) {
