@@ -1,6 +1,6 @@
 package core
 
-import mapset "github.com/deckarep/golang-set/v2"
+import mapset "github.com/deckarep/golang-set/v3"
 
 type ActionEffect func(owner, opponent *Player, kingdom *Kingdom)
 type TreasureEffect func(owner *Player, quantity int)
