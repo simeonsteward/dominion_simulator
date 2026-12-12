@@ -238,6 +238,11 @@ func menagerieChooseActionInHand(owner, opponent *Player, kingdom *Kingdom) stri
 	return best
 }
 
+// Capitalism (HasCoinInText): set only on Action cards whose printed
+// wiki text (Module_<Card>.txt en) contains a +Coin amount such as
+// +[N] (including the split |+|[N] form and "+[N] per ..." scaling).
+// Bare [N] cost references ("costing up to [N]") do not count;
+// Treasures, Ways, Events and other non-Action cards are not flagged.
 func registerMenagerieCards() {
 	registerMenagerieWays()
 	registerMenagerieEvents()
@@ -256,7 +261,7 @@ func registerMenagerieCards() {
 	// of paying this card's cost, you may trash an Action card from your
 	// hand." Approximation: the alternate payment happens at buy time,
 	// which the engine's PurchasePhase cannot do; the played effect is exact.
-	RegisterCard(&Card{ID: "animal_fair", Name: "Animal Fair", Cost: 7, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "animal_fair", Name: "Animal Fair", Cost: 7, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Coins += 4
 		owner.Buys += emptyPileCount(kingdom)
 	}})
@@ -306,7 +311,7 @@ func registerMenagerieCards() {
 	// If you didn't have a copy of it in Exile, +$3." Faithful, including
 	// the sole-copy condition (checked against the mat before exiling).
 	// Heuristic: the exiled card is the usual discard choice.
-	RegisterCard(&Card{ID: "bounty_hunter", Name: "Bounty Hunter", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "bounty_hunter", Name: "Bounty Hunter", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Actions += 1
 		cardID := chooseDiscardCard(owner, opponent, kingdom, false)
 		if cardID == "" {
@@ -342,7 +347,7 @@ func registerMenagerieCards() {
 	// reaction — the one faithful trigger this attack can produce),
 	// gated on the defender's MayDo("village_green", ..., true) like
 	// the hand reaction: a deny leaves it in the discard pile.
-	RegisterCard(&Card{ID: "cardinal", Name: "Cardinal", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "cardinal", Name: "Cardinal", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeAttack), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		menagerieDefenderReactions(owner, opponent, kingdom)
 		if opponent == nil || AttackBlocked(opponent) {
@@ -410,7 +415,7 @@ func registerMenagerieCards() {
 	// gated on the defender's MayDo("sleigh", owner, kingdom, true):
 	// the default puts the Curse onto the deck; a deny keeps the
 	// Sleigh in hand and the Curse in Exile.
-	RegisterCard(&Card{ID: "coven", Name: "Coven", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "coven", Name: "Coven", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Actions += 1
 		owner.Coins += 2
 		menagerieDefenderReactions(owner, opponent, kingdom)
@@ -518,7 +523,7 @@ func registerMenagerieCards() {
 	// remains: static $5 (Card.Cost is static; CostReduction is
 	// player-global and cannot express this conditional cost); played
 	// effect exact.
-	RegisterCard(&Card{ID: "fisherman", Name: "Fisherman", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "fisherman", Name: "Fisherman", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Coins += 1
@@ -552,7 +557,7 @@ func registerMenagerieCards() {
 	// requires a live DurationMat entry, so the copy still sitting
 	// in CardsInPlay during the owner's next turn (after
 	// DurationEffect removed the mat entry) no longer exiles.
-	RegisterCard(&Card{ID: "gatekeeper", Name: "Gatekeeper", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeDuration, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "gatekeeper", Name: "Gatekeeper", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeDuration, CardTypeAttack), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.DurationMat = append(owner.DurationMat, "gatekeeper")
 		menagerieDefenderReactions(owner, opponent, kingdom)
 		if opponent == nil || AttackBlocked(opponent) {
@@ -739,7 +744,7 @@ func registerMenagerieCards() {
 	// next-card-play hook, so the copy gained is the Action the player
 	// would play next (first action-priority card still in hand);
 	// if no further Action is in hand, only the +$2 happens.
-	RegisterCard(&Card{ID: "kiln", Name: "Kiln", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "kiln", Name: "Kiln", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		for _, priority := range owner.Priorities.ActionPlayPriority {
 			id := priority.CardID
@@ -763,7 +768,7 @@ func registerMenagerieCards() {
 	// the handler gains one Horse per Livery in play to keep the
 	// printed cumulative count. Horse gains made inside the watcher
 	// are nested under hookDepth and cannot re-fire watchers.
-	RegisterCard(&Card{ID: "livery", Name: "Livery", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "livery", Name: "Livery", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 3
 	}, WatchGainEffect: func(owner, other *Player, kingdom *Kingdom, gainedID string) {
 		if owner == nil || other != owner || kingdom == nil || !IsCard(gainedID) {
@@ -826,7 +831,7 @@ func registerMenagerieCards() {
 
 	// Paddock $5 Action — "+$2. Gain 2 Horses. +1 Action per empty Supply
 	// pile." Faithful.
-	RegisterCard(&Card{ID: "paddock", Name: "Paddock", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "paddock", Name: "Paddock", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		menagerieGainHorses(owner, kingdom, 2)
 		owner.Actions += emptyPileCount(kingdom)
@@ -855,7 +860,7 @@ func registerMenagerieCards() {
 	// Silver; gain a Horse." Faithful structure; heuristic chooses the
 	// options in printed order, one per $1 of the trashed card's cost
 	// (capped at the six distinct options). Uses the usual trash choice.
-	RegisterCard(&Card{ID: "scrap", Name: "Scrap", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "scrap", Name: "Scrap", Cost: 3, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		trash := owner.chooseTrashFromHand(opponent, kingdom, true)
 		if trash == "" || !owner.TrashCardFromHand(kingdom, trash, 1) {
 			return

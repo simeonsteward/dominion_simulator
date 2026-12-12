@@ -36,7 +36,7 @@ func registerIntrigueCards() {
 	// second slot). Pawn's current fixed +1 Card/+1 Action pair has no
 	// such heuristic pair to fall back to, so it is left as is rather
 	// than inventing a pair encoding.
-	RegisterCard(&Card{ID: "pawn", Name: "Pawn", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "pawn", HasCoinInText: true, Name: "Pawn", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 	}})
@@ -70,7 +70,7 @@ func registerIntrigueCards() {
 			owner.Draw(2)
 		}
 	}})
-	RegisterCard(&Card{ID: "steward", Name: "Steward", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "steward", HasCoinInText: true, Name: "Steward", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		// Wave-5 choice policy: choose one mode -- "trash" (trash 2),
 		// "draw" (+2 Cards) or "coins" (+$2). The default is the old
 		// heuristic: "trash" when at least 2 Curse/Estate/Copper are
@@ -105,7 +105,7 @@ func registerIntrigueCards() {
 			owner.Draw(2)
 		}
 	}})
-	RegisterCard(&Card{ID: "swindler", Name: "Swindler", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "swindler", HasCoinInText: true, Name: "Swindler", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		if AttackBlocked(opponent) {
 			return
@@ -133,7 +133,7 @@ func registerIntrigueCards() {
 			owner.Draw(1)
 		}
 	}})
-	RegisterCard(&Card{ID: "baron", Name: "Baron", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "baron", HasCoinInText: true, Name: "Baron", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Buys += 1
 		if owner.Hand["estate"] > 0 {
 			_ = owner.DiscardCardFromHand("estate", 1)
@@ -142,12 +142,12 @@ func registerIntrigueCards() {
 			_ = owner.Gain(kingdom, "estate", 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "bridge", Name: "Bridge", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "bridge", HasCoinInText: true, Name: "Bridge", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Buys += 1
 		owner.Coins += 1
 		owner.CostReduction += 1
 	}})
-	RegisterCard(&Card{ID: "conspirator", Name: "Conspirator", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "conspirator", HasCoinInText: true, Name: "Conspirator", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 		actionsPlayed := 0
 		for _, id := range owner.CardsInPlay {
@@ -160,13 +160,13 @@ func registerIntrigueCards() {
 			owner.Actions += 1
 		}
 	}})
-	RegisterCard(&Card{ID: "diplomat", Name: "Diplomat", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "diplomat", Name: "Diplomat", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeReaction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(2)
 		if totalInHand(owner) <= 5 {
 			owner.Actions += 2
 		}
 	}})
-	RegisterCard(&Card{ID: "ironworks", Name: "Ironworks", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "ironworks", HasCoinInText: true, Name: "Ironworks", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		gain := owner.chooseBuyUpToCost(opponent, kingdom, 4, false)
 		if gain == "" {
 			return
@@ -183,7 +183,7 @@ func registerIntrigueCards() {
 			owner.Draw(1)
 		}
 	}})
-	RegisterCard(&Card{ID: "mill", Name: "Mill", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeVictory), Points: func(*Player) int { return 1 }, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "mill", HasCoinInText: true, Name: "Mill", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeVictory), Points: func(*Player) int { return 1 }, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		if totalInHand(owner) >= 2 {
@@ -196,7 +196,7 @@ func registerIntrigueCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "mining_village", Name: "Mining Village", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "mining_village", HasCoinInText: true, Name: "Mining Village", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 2
 		// Real text: "When you discard this from play, you may trash this.
@@ -241,14 +241,14 @@ func registerIntrigueCards() {
 		idx := len(owner.Deck) / 2
 		owner.Deck = append(owner.Deck[:idx], append([]string{cardID}, owner.Deck[idx:]...)...)
 	}})
-	RegisterCard(&Card{ID: "courtier", Name: "Courtier", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "courtier", HasCoinInText: true, Name: "Courtier", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		if totalInHand(owner) == 0 {
 			return
 		}
 		owner.Coins += 3
 	}})
 	RegisterCard(&Card{ID: "duke", Name: "Duke", Cost: 5, Types: cardTypes(CardTypeVictory), Points: func(owner *Player) int { return owner.Cards["duchy"] }})
-	RegisterCard(&Card{ID: "minion", Name: "Minion", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "minion", HasCoinInText: true, Name: "Minion", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Actions += 1
 		// Wave-5 choice policy: modes "coins" (+$2) and "discard_hand"
 		// (discard hand, draw 4, attack). The default is the old
@@ -292,7 +292,7 @@ func registerIntrigueCards() {
 			owner.Deck = append([]string{rest[i]}, owner.Deck...)
 		}
 	}})
-	RegisterCard(&Card{ID: "replace", Name: "Replace", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "replace", Name: "Replace", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		trash := owner.chooseTrashFromHand(opponent, kingdom, true)
 		if trash == "" {
 			return
@@ -316,7 +316,7 @@ func registerIntrigueCards() {
 			_ = opponent.Gain(kingdom, "curse", 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "torturer", Name: "Torturer", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "torturer", Name: "Torturer", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(3)
 		if AttackBlocked(opponent) {
 			return

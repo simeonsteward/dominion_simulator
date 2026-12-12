@@ -186,6 +186,92 @@ func TestKingsCourtSkipsItselfWithTwoCopiesInHand(t *testing.T) {
 	}
 }
 
+func TestBishopOpponentMayDeny(t *testing.T) {
+	// Deny: opponent MayPriority "bishop" with a false condition
+	// refuses their optional trash; only the owner's mandatory trash
+	// happens (+$1, +1VP, +VP per $2 of the Copper = +0).
+	p, o, k := newTestPlayers()
+	o.Priorities.MayPriority = []CardCondition{{CardID: "bishop", Condition: neverCond()}}
+	p.Hand["copper"] = 1
+	p.Cards["copper"] = 1
+	o.Hand["copper"] = 2
+	o.Cards["copper"] = 2
+	MustCard("bishop").PlayAction(p, o, k)
+	if p.Coins != 1 || p.VPTokens != 1 || p.Hand["copper"] != 0 || p.Cards["copper"] != 0 {
+		t.Fatalf("owner bishop part wrong: coins=%d vp=%d hand=%v cards=%v", p.Coins, p.VPTokens, p.Hand, p.Cards)
+	}
+	if o.Hand["copper"] != 2 || o.Cards["copper"] != 2 || o.Coins != 0 || o.VPTokens != 0 || k.Trash["copper"] != 1 {
+		t.Fatalf("denied bishop must leave opponent untouched: hand=%v cards=%v coins=%d vp=%d trash=%v", o.Hand, o.Cards, o.Coins, o.VPTokens, k.Trash)
+	}
+}
+
+func TestBishopOpponentDefaultAllowsTrash(t *testing.T) {
+	// Default (no MayPriority): opponent trashes their pick (Silver
+	// only in hand, the fallback weakest pick) and gains per the
+	// Phase 6B formula: +$1 per $1 of printed Cost (3) and +1 VP.
+	p, o, k := newTestPlayers()
+	p.Hand["copper"] = 1
+	p.Cards["copper"] = 1
+	o.Hand["silver"] = 1
+	o.Cards["silver"] = 1
+	MustCard("bishop").PlayAction(p, o, k)
+	if o.Hand["silver"] != 0 || o.Cards["silver"] != 0 || k.Trash["silver"] != 1 {
+		t.Fatalf("opponent silver must be trashed: hand=%v cards=%v trash=%v", o.Hand, o.Cards, k.Trash)
+	}
+	if o.Coins != 3 || o.VPTokens != 1 {
+		t.Fatalf("opponent bishop reward must be $3/+1VP: coins=%d vp=%d", o.Coins, o.VPTokens)
+	}
+	// Bishop is NOT an Attack (printed types: Action only): a Moat in
+	// the opponent's hand does NOT block the opponent part. Their
+	// weakest pick (Moat $2 vs Silver $3 fallback) is trashed and they
+	// gain +$2/+1VP per the formula.
+	p2, o2, k2 := newTestPlayers()
+	p2.Hand["copper"] = 1
+	p2.Cards["copper"] = 1
+	o2.Hand["moat"] = 1
+	o2.Hand["silver"] = 1
+	o2.Cards["moat"] = 1
+	o2.Cards["silver"] = 1
+	MustCard("bishop").PlayAction(p2, o2, k2)
+	if o2.Hand["moat"] != 0 || o2.Cards["moat"] != 0 || k2.Trash["moat"] != 1 || o2.Hand["silver"] != 1 || o2.Coins != 2 || o2.VPTokens != 1 {
+		t.Fatalf("bishop (not an attack) must affect moat-holding opponent: hand=%v cards=%v coins=%d vp=%d trash=%v", o2.Hand, o2.Cards, o2.Coins, o2.VPTokens, k2.Trash)
+	}
+}
+
+func TestVaultOpponentMayDeny(t *testing.T) {
+	// Deny: opponent MayPriority "vault" false -> the opponent
+	// discards nothing and draws nothing, while the owner's own
+	// default Vault (discard down to 3 for $4) is unchanged.
+	p, o, k := newTestPlayers()
+	o.Priorities.MayPriority = []CardCondition{{CardID: "vault", Condition: neverCond()}}
+	p.Hand["copper"] = 5
+	p.Cards["copper"] = 5
+	p.Deck = []string{"silver", "silver"}
+	o.Hand["copper"] = 3
+	o.Cards["copper"] = 3
+	o.Deck = []string{"estate"}
+	MustCard("vault").PlayAction(p, o, k)
+	if p.Coins != 4 {
+		t.Fatalf("owner vault default changed: coins=%d hand=%v", p.Coins, p.Hand)
+	}
+	if totalInHand(o) != 3 || o.Hand["copper"] != 3 || len(o.Discard) != 0 || len(o.Deck) != 1 || o.Deck[0] != "estate" {
+		t.Fatalf("denied vault must leave opponent untouched: hand=%v discard=%v deck=%v", o.Hand, o.Discard, o.Deck)
+	}
+	// Default counterpart: with no MayPriority the opponent discards
+	// 2 Coppers and draws the Estate (not vacuous with the deny).
+	p2, o2, k2 := newTestPlayers()
+	p2.Hand["copper"] = 5
+	p2.Cards["copper"] = 5
+	p2.Deck = []string{"silver", "silver"}
+	o2.Hand["copper"] = 3
+	o2.Cards["copper"] = 3
+	o2.Deck = []string{"estate"}
+	MustCard("vault").PlayAction(p2, o2, k2)
+	if totalInHand(o2) != 2 || o2.Hand["copper"] != 1 || o2.Hand["estate"] != 1 || countID(o2.Discard, "copper") != 2 {
+		t.Fatalf("default vault opponent must discard 2 and draw 1: hand=%v discard=%v deck=%v", o2.Hand, o2.Discard, o2.Deck)
+	}
+}
+
 func TestWorkersVillageBonuses(t *testing.T) {
 	p, o, k := newTestPlayers()
 	MustCard("workers_village").PlayAction(p, o, k)

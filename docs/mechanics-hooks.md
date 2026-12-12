@@ -96,7 +96,7 @@ normally.
 ```go
 // Player fields
 DurationMat []string // card IDs kept in play across Cleanup, 1 entry per kept copy
-OverpayCap  int      // 0 = unlimited (legacy); >0 caps overpayment at this many coins
+OverpayCap  int      // <0 (default -1 via NewPlayer) = unlimited; >=0 caps overpayment (0 = never overpay)
 
 // PlayerPriorities fields (zero-value compatible; strategy agent wires these)
 NightPlayPriority  []CardCondition

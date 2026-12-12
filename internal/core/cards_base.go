@@ -63,7 +63,7 @@ func registerBaseCards() {
 		}
 		owner.Draw(discards)
 	}})
-	RegisterCard(&Card{ID: "chancellor", Name: "Chancellor", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "chancellor", HasCoinInText: true, Name: "Chancellor", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 		// Simulator heuristic: if deck has cards, dump it to discard for faster cycling.
 		if len(owner.Deck) > 0 {
@@ -71,7 +71,7 @@ func registerBaseCards() {
 			owner.Deck = nil
 		}
 	}})
-	RegisterCard(&Card{ID: "moat", Name: "Moat", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) { owner.Draw(2) }})
+	RegisterCard(&Card{ID: "moat", Name: "Moat", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeReaction), PlayAction: func(owner, _ *Player, _ *Kingdom) { owner.Draw(2) }})
 	RegisterCard(&Card{ID: "harbinger", Name: "Harbinger", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
@@ -81,12 +81,12 @@ func registerBaseCards() {
 			owner.Deck = append([]string{cardID}, owner.Deck...)
 		}
 	}})
-	RegisterCard(&Card{ID: "merchant", Name: "Merchant", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "merchant", HasCoinInText: true, Name: "Merchant", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.MerchantBonus += 1
 	}})
-	RegisterCard(&Card{ID: "vassal", Name: "Vassal", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "vassal", HasCoinInText: true, Name: "Vassal", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		cardID, ok := owner.RemoveTopDeck()
 		if !ok {
@@ -106,7 +106,7 @@ func registerBaseCards() {
 			_ = owner.Gain(kingdom, gain, 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "bureaucrat", Name: "Bureaucrat", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "bureaucrat", Name: "Bureaucrat", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		// Owner part (gain a Silver onto the deck) is not an attack.
 		_ = owner.GainToTopDeck(kingdom, "silver", 1)
 		// Attack part: each other player topdecks a Victory card.
@@ -129,7 +129,7 @@ func registerBaseCards() {
 		}
 		return totalCards / 10
 	}})
-	RegisterCard(&Card{ID: "militia", Name: "Militia", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "militia", HasCoinInText: true, Name: "Militia", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		if !AttackBlocked(opponent) {
 			for totalInHand(opponent) > 3 {
@@ -140,12 +140,12 @@ func registerBaseCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "moneylender", Name: "Moneylender", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "moneylender", HasCoinInText: true, Name: "Moneylender", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		if owner.TrashCardFromHand(kingdom, "copper", 1) {
 			owner.Coins += 3
 		}
 	}})
-	RegisterCard(&Card{ID: "poacher", Name: "Poacher", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "poacher", HasCoinInText: true, Name: "Poacher", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Coins += 1
@@ -192,7 +192,7 @@ func registerBaseCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "bandit", Name: "Bandit", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "bandit", Name: "Bandit", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		// Owner part (gain a Gold) is not an attack.
 		_ = owner.Gain(kingdom, "gold", 1)
 		if !AttackBlocked(opponent) {
@@ -210,7 +210,7 @@ func registerBaseCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "spy", Name: "Spy", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "spy", Name: "Spy", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		// Spy is an Attack: the opponent's reveal is skipped when blocked;
@@ -233,7 +233,7 @@ func registerBaseCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "thief", Name: "Thief", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "thief", Name: "Thief", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		if AttackBlocked(opponent) {
 			return
 		}
@@ -316,13 +316,13 @@ func registerBaseCards() {
 		}
 	}})
 	RegisterCard(&Card{ID: "laboratory", Name: "Laboratory", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) { owner.Draw(2); owner.Actions += 1 }})
-	RegisterCard(&Card{ID: "market", Name: "Market", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "market", HasCoinInText: true, Name: "Market", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Buys += 1
 		owner.Coins += 1
 	}})
-	RegisterCard(&Card{ID: "festival", Name: "Festival", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) { owner.Actions += 2; owner.Buys += 1; owner.Coins += 2 }})
+	RegisterCard(&Card{ID: "festival", HasCoinInText: true, Name: "Festival", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) { owner.Actions += 2; owner.Buys += 1; owner.Coins += 2 }})
 	RegisterCard(&Card{ID: "adventurer", Name: "Adventurer", Cost: 6, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		treasuresFound := 0
 		revealed := []string{}
@@ -341,7 +341,7 @@ func registerBaseCards() {
 		}
 		owner.Discard = append(owner.Discard, revealed...)
 	}})
-	RegisterCard(&Card{ID: "woodcutter", Name: "Woodcutter", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "woodcutter", HasCoinInText: true, Name: "Woodcutter", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Buys += 1
 		owner.Coins += 2
 	}})
@@ -386,7 +386,7 @@ func registerBaseCards() {
 			owner.Discard = append(owner.Discard, cardID)
 		}
 	}})
-	RegisterCard(&Card{ID: "witch", Name: "Witch", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "witch", Name: "Witch", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(2)
 		if !AttackBlocked(opponent) {
 			_ = opponent.Gain(kingdom, "curse", 1)

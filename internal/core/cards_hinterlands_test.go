@@ -220,3 +220,119 @@ func TestSchemeFullTurnTopdecksActionExactlyOnce(t *testing.T) {
 		t.Fatalf("scheme itself should be discarded exactly once, discard=%v", p.Discard)
 	}
 }
+
+func TestTraderWatchGainExchangeToDiscard(t *testing.T) {
+	// Printed Trader reaction: exchange the gained card for ONE
+	// Silver, returning the gained card to its pile. Owner gains a
+	// Gold to discard -> Gold is returned to its pile (supply back to
+	// its pre-gain count, Cards--, NOT trashed), one Silver gained.
+	// Trader itself stays in hand.
+	p, _, k := newTestPlayers()
+	p.Hand["trader"] = 1
+	p.Cards["trader"] = 1
+	silverBefore := k.Supply["silver"].Count
+	goldBefore := k.Supply["gold"].Count
+	if !p.Gain(k, "gold", 1) {
+		t.Fatal("expected to gain gold")
+	}
+	if p.Cards["gold"] != 0 || countID(p.Discard, "gold") != 0 || k.Trash["gold"] != 0 {
+		t.Fatalf("gold must be returned (not trashed): cards=%v discard=%v trash=%v", p.Cards, p.Discard, k.Trash)
+	}
+	if p.Cards["silver"] != 1 || countID(p.Discard, "silver") != 1 {
+		t.Fatalf("expected exactly 1 silver gained, cards=%v discard=%v", p.Cards, p.Discard)
+	}
+	if k.Supply["silver"].Count != silverBefore-1 {
+		t.Fatalf("silver supply must drop by 1: before=%d now=%d", silverBefore, k.Supply["silver"].Count)
+	}
+	if k.Supply["gold"].Count != goldBefore {
+		t.Fatalf("gold supply must be restored by the return: before=%d now=%d", goldBefore, k.Supply["gold"].Count)
+	}
+	if p.Hand["trader"] != 1 || p.Cards["trader"] != 1 {
+		t.Fatalf("trader must stay in hand, hand=%v cards=%v", p.Hand, p.Cards)
+	}
+}
+
+func TestTraderWatchGainExchangeToHandAndDeck(t *testing.T) {
+	// GainToHand: the gained copy is in Hand (Hand--, Cards--, returned
+	// to its pile), then ONE Silver is gained to the discard.
+	p, _, k := newTestPlayers()
+	p.Hand["trader"] = 1
+	p.Cards["trader"] = 1
+	if !p.GainToHand(k, "gold", 1) {
+		t.Fatal("expected to gain gold to hand")
+	}
+	if p.Hand["gold"] != 0 || p.Cards["gold"] != 0 || k.Trash["gold"] != 0 {
+		t.Fatalf("gold in hand must be exchanged/returned (not trashed): hand=%v cards=%v trash=%v", p.Hand, p.Cards, k.Trash)
+	}
+	if p.Cards["silver"] != 1 || countID(p.Discard, "silver") != 1 || p.Hand["trader"] != 1 {
+		t.Fatalf("expected 1 silver and trader retained: cards=%v discard=%v hand=%v", p.Cards, p.Discard, p.Hand)
+	}
+	// GainToTopDeck: the top card is popped if it matches, returned,
+	// then one Silver is gained.
+	p2, _, k2 := newTestPlayers()
+	p2.Hand["trader"] = 1
+	p2.Cards["trader"] = 1
+	p2.Deck = []string{"estate"}
+	if !p2.GainToTopDeck(k2, "gold", 1) {
+		t.Fatal("expected to gain gold to topdeck")
+	}
+	if len(p2.Deck) != 1 || p2.Deck[0] != "estate" || p2.Cards["gold"] != 0 || k2.Trash["gold"] != 0 {
+		t.Fatalf("gold on deck top must be popped/returned: deck=%v cards=%v trash=%v", p2.Deck, p2.Cards, k2.Trash)
+	}
+	if p2.Cards["silver"] != 1 || countID(p2.Discard, "silver") != 1 || p2.Hand["trader"] != 1 {
+		t.Fatalf("expected 1 silver and trader retained: cards=%v discard=%v hand=%v", p2.Cards, p2.Discard, p2.Hand)
+	}
+}
+
+func TestTraderNoTriggerForOpponentGain(t *testing.T) {
+	// Watcher holds Trader but is not the gainer (owner != other):
+	// the actor's Gold gain must not exchange anything of the
+	// watcher's, including a stale Gold in the watcher's discard.
+	actor, watcher, k := newTestPlayers()
+	watcher.Hand["trader"] = 1
+	watcher.Cards["trader"] = 1
+	watcher.Cards["gold"] = 1
+	watcher.Discard = []string{"gold"}
+	actor.Priorities = &PlayerPriorities{
+		Name:        "actor",
+		BuyPriority: []CardCondition{{CardID: "gold", Condition: always()}},
+	}
+	actor.Coins = 6
+	actor.Buys = 1
+	actor.PurchasePhase(watcher, k)
+	if actor.Cards["gold"] != 1 || countID(actor.Discard, "gold") != 1 {
+		t.Fatalf("actor should have bought gold, cards=%v discard=%v", actor.Cards, actor.Discard)
+	}
+	if watcher.Cards["gold"] != 1 || countID(watcher.Discard, "gold") != 1 || watcher.Cards["silver"] != 0 || k.Trash["gold"] != 0 {
+		t.Fatalf("watcher must be unaffected by opponent gain: cards=%v discard=%v trash=%v", watcher.Cards, watcher.Discard, k.Trash)
+	}
+	if watcher.Hand["trader"] != 1 || watcher.Cards["trader"] != 1 {
+		t.Fatalf("watcher trader must be untouched, hand=%v cards=%v", watcher.Hand, watcher.Cards)
+	}
+}
+
+func TestEmbassyOnGainOpponentGainsSilver(t *testing.T) {
+	// Module text: "When you gain this, each other player gains a
+	// Silver." Use gainInternal (real opponent threaded to
+	// OnGainEffect, as on the buy path); standalone Gain passes a
+	// nil opponent and is pinned as a no-op below.
+	p, o, k := newTestPlayers()
+	silverBefore := k.Supply["silver"].Count
+	if !p.gainInternal(k, "embassy", 1, o) {
+		t.Fatal("expected to gain embassy")
+	}
+	if p.Cards["embassy"] != 1 {
+		t.Fatalf("expected 1 embassy owned, got %d", p.Cards["embassy"])
+	}
+	if o.Cards["silver"] != 1 || countID(o.Discard, "silver") != 1 {
+		t.Fatalf("opponent must gain a silver on embassy gain: cards=%v discard=%v", o.Cards, o.Discard)
+	}
+	if k.Supply["silver"].Count != silverBefore-1 {
+		t.Fatalf("silver supply must drop by 1: before=%d now=%d", silverBefore, k.Supply["silver"].Count)
+	}
+	// Nil-opponent safety: no panic, no extra gain.
+	MustCard("embassy").OnGainEffect(p, nil, k)
+	if o.Cards["silver"] != 1 {
+		t.Fatalf("nil-opponent embassy on-gain must be a no-op, opponent silvers=%d", o.Cards["silver"])
+	}
+}

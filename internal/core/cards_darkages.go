@@ -598,9 +598,14 @@ func darkagesTrashPilePick(kingdom *Kingdom) string {
 	return best
 }
 
+// Capitalism (HasCoinInText): set only on Action cards whose printed
+// wiki text (Module_<Card>.txt en) contains a +Coin amount such as
+// +[N] (including the split |+|[N] form and "+[N] per ..." scaling).
+// Bare [N] cost references ("costing up to [N]") do not count;
+// Treasures, Victory and other non-Action cards are not flagged.
 func registerDarkAgesCards() {
 	// $1
-	RegisterCard(&Card{ID: "poor_house", Name: "Poor House", Cost: 1, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "poor_house", Name: "Poor House", Cost: 1, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		treasures := 0
 		for id, n := range owner.Hand {
 			if n > 0 && MustCard(id).HasType(CardTypeTreasure) {
@@ -619,7 +624,7 @@ func registerDarkAgesCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "squire", Name: "Squire", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "squire", Name: "Squire", Cost: 2, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		// Printed: +$1, choose +2 Actions / +2 Buys / gain a Silver.
 		// Wave-5B: ChooseMode("squire", ...) with modes "actions" /
 		// "buys" / "silver"; the default is the old heuristic (Actions
@@ -680,7 +685,7 @@ func registerDarkAgesCards() {
 		}
 	}})
 	// $3
-	RegisterCard(&Card{ID: "forager", Name: "Forager", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "forager", Name: "Forager", Cost: 3, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Actions += 1
 		owner.Buys += 1
 		// Printed text forces trashing a card from hand; simulator choice
@@ -764,7 +769,7 @@ func registerDarkAgesCards() {
 		}
 		owner.Discard = append(owner.Discard, rest...)
 	}})
-	RegisterCard(&Card{ID: "storeroom", Name: "Storeroom", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "storeroom", Name: "Storeroom", Cost: 3, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		// Printed sequence: +1 Buy; discard any number, draw that many;
 		// then discard any number for +$1 each. Wave-5B: both discard
 		// counts are ChooseAmount("storeroom", max=handSize,
@@ -812,7 +817,7 @@ func registerDarkAgesCards() {
 	RegisterCard(&Card{ID: "armory", Name: "Armory", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		_ = GainUpToCost(owner, opponent, kingdom, 4, GainOptions{Accept: func(c *Card) bool { return !darkagesNonSupply(c.ID) }}, GainToTopDeckDest)
 	}})
-	RegisterCard(&Card{ID: "death_cart", Name: "Death Cart", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeLooter), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "death_cart", Name: "Death Cart", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeLooter), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		// Printed: you may trash this or an Action from hand for +$5.
 		// Heuristic: trash another Action if one is available.
 		trashed := false
@@ -864,7 +869,7 @@ func registerDarkAgesCards() {
 			owner.Hand["fortress"]++
 		}
 	}})
-	RegisterCard(&Card{ID: "ironmonger", Name: "Ironmonger", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "ironmonger", Name: "Ironmonger", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		id, ok := owner.RemoveTopDeck()
@@ -946,7 +951,7 @@ func registerDarkAgesCards() {
 		// part of the PlayAction text, not this trigger.
 		owner.Draw(1)
 	}})
-	RegisterCard(&Card{ID: "scavenger", Name: "Scavenger", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "scavenger", Name: "Scavenger", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 		if len(owner.Deck) > 0 {
 			owner.Discard = append(owner.Discard, owner.Deck...)
@@ -982,7 +987,7 @@ func registerDarkAgesCards() {
 		}
 	}})
 	// $5
-	RegisterCard(&Card{ID: "band_of_misfits", Name: "Band of Misfits", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "band_of_misfits", Name: "Band of Misfits", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeCommand), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		// Wave-5B: deliberately NOT migrated — as with Procession, the
 		// copied-card pick is a cost-driven which-card decision (most
 		// expensive cheaper Action in hand), not a mode choice.
@@ -1070,7 +1075,7 @@ func registerDarkAgesCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "count", Name: "Count", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "count", Name: "Count", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		// Wave-5B: Count makes TWO sequential mode choices, both via
 		// ChooseMode("count", ...) (first-choice vocabulary "discard2" /
 		// "topdeck" / "copper"; second-choice vocabulary "trash_hand" /
@@ -1318,7 +1323,7 @@ func registerDarkAgesCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "junk_dealer", Name: "Junk Dealer", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "junk_dealer", Name: "Junk Dealer", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Coins += 1
@@ -1326,7 +1331,7 @@ func registerDarkAgesCards() {
 			_ = darkagesTrashFromHand(owner, opponent, kingdom, id)
 		}
 	}})
-	RegisterCard(&Card{ID: "mystic", Name: "Mystic", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "mystic", Name: "Mystic", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		// Wave-5B: deliberately NOT migrated — the guess is a named-card
 		// choice (mostCommonCard heuristic), and naming is not a Mode;
 		// there is no named-card policy API to route it through.
@@ -1402,7 +1407,7 @@ func registerDarkAgesCards() {
 			darkagesHovelAfterVictoryGain(owner, opponent, kingdom)
 		}
 	}})
-	RegisterCard(&Card{ID: "rogue", Name: "Rogue", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "rogue", Name: "Rogue", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		darkagesUrchinMercenary(owner, opponent, kingdom)
 		darkagesBeggarReaction(opponent, owner, kingdom)
@@ -1483,7 +1488,7 @@ func registerDarkAgesCards() {
 			owner.Draw(draw)
 		}
 	}})
-	RegisterCard(&Card{ID: "mercenary", Name: "Mercenary", Cost: 0, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "mercenary", Name: "Mercenary", Cost: 0, Types: cardTypes(CardTypeAction, CardTypeAttack), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		darkagesUrchinMercenary(owner, opponent, kingdom)
 		darkagesBeggarReaction(opponent, owner, kingdom)
 		trashed := 0
@@ -1504,7 +1509,7 @@ func registerDarkAgesCards() {
 	}})
 
 	// Ruins ($0, Action-Ruins)
-	RegisterCard(&Card{ID: "abandoned_mine", Name: "Abandoned Mine", Cost: 0, Types: cardTypes(CardTypeAction, CardTypeRuins), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "abandoned_mine", Name: "Abandoned Mine", Cost: 0, Types: cardTypes(CardTypeAction, CardTypeRuins), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 1
 	}})
 	RegisterCard(&Card{ID: "ruined_library", Name: "Ruined Library", Cost: 0, Types: cardTypes(CardTypeAction, CardTypeRuins), PlayAction: func(owner, _ *Player, _ *Kingdom) {
@@ -1568,7 +1573,7 @@ func registerDarkAgesCards() {
 		_ = GainUpToCost(owner, opponent, kingdom, 3, GainOptions{Accept: func(c *Card) bool { return !darkagesNonSupply(c.ID) }}, GainToDiscard)
 		darkagesKnightAttack(owner, opponent, kingdom, "dame_natalie")
 	}})
-	RegisterCard(&Card{ID: "dame_sylvia", Name: "Dame Sylvia", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeKnight), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "dame_sylvia", Name: "Dame Sylvia", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeKnight), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		darkagesKnightAttack(owner, opponent, kingdom, "dame_sylvia")
 	}})

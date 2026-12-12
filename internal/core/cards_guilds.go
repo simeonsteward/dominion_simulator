@@ -12,21 +12,18 @@ import (
 // intentionally excluded — they belong to another expansion file.
 //
 // Engine approximations (documented, effects themselves are exact):
-//   - Overpay: PurchasePhase (player.go) now honours Player.OverpayCap:
-//     with OverpayCap > 0 it spends min(leftover coins after the base
-//     cost, OverpayCap) and passes that amount as "overpaid"; with
-//     OverpayCap == 0 (the default, unchanged) it spends ALL leftover
-//     coins, the legacy behaviour. A strategy that wants to limit its
+//   - Overpay: PurchasePhase (player.go) honours Player.OverpayCap:
+//     with OverpayCap >= 0 it spends min(leftover coins after the base
+//     cost, OverpayCap) and passes that amount as "overpaid" (so
+//     OverpayCap == 0 means overpay nothing, e.g. Masterpiece without
+//     Silvers or Stonemason at exact cost); with OverpayCap < 0
+//     (-1, the NewPlayer default, preserving legacy behaviour) it
+//     spends ALL leftover coins. A strategy that wants to limit its
 //     overpay sets Player.OverpayCap before the Buy phase; the cap is a
 //     maximum, not an exact chosen amount — OverpayCap=N overpays
 //     min(leftover, N), so a chosen amount is honoured only up to the
-//     coins actually left, and choosing $0 cannot be expressed at all
-//     (OverpayCap == 0 means unlimited, above): an exact-$0 overpay
-//     choice needs a sentinel change in PurchasePhase (a separate
-//     has-cap flag or a negative sentinel, so 0 can mean "overpay
-//     nothing") — that is a Wave-5 candidate in player.go, not
-//     fixable from this card file. The per-$1 exactness below is
-//     unaffected. Whatever amount is passed in,
+//     coins actually left. The per-$1 exactness below is unaffected.
+//     Whatever amount is passed in,
 //     each OverpayEffect below applies its printed effect exactly for
 //     that amount (wikitext-verified): Stonemason gains 2 Action cards
 //     each costing exactly the overpaid amount (and nothing at $0
@@ -81,6 +78,11 @@ func init() {
 	registerGuildsCards()
 }
 
+// Capitalism (HasCoinInText): set only on Action cards whose printed
+// wiki text (Module_<Card>.txt en) contains a +Coin amount such as
+// +[N] (including the split |+|[N] form and "+[N] per ..." scaling).
+// Bare [N] cost references ("costing up to [N]", Overpay amounts)
+// and Coffers do not count; Treasures/other non-Actions are not flagged.
 func registerGuildsCards() {
 	RegisterCard(&Card{ID: "candlestick_maker", Name: "Candlestick Maker", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Actions += 1
@@ -352,7 +354,7 @@ func registerGuildsCards() {
 		}
 	}})
 
-	RegisterCard(&Card{ID: "merchant_guild", Name: "Merchant Guild", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "merchant_guild", Name: "Merchant Guild", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		// Printed: +1 Buy, +$1, and at the end of the Buy phase
 		// +1 Coffers per card gained during the Buy phase, per copy
 		// in play (two copies count twice; one copy played twice

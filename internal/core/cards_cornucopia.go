@@ -11,7 +11,7 @@ func registerCornucopiaCards() {
 			owner.Buys += 1
 		}
 	}})
-	RegisterCard(&Card{ID: "fortune_teller", Name: "Fortune Teller", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "fortune_teller", HasCoinInText: true, Name: "Fortune Teller", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
 		owner.Coins += 2
 		if AttackBlocked(opponent) {
 			return
@@ -54,7 +54,7 @@ func registerCornucopiaCards() {
 		}
 		owner.Discard = append(owner.Discard, revealed...)
 	}})
-	RegisterCard(&Card{ID: "horse_traders", Name: "Horse Traders", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "horse_traders", HasCoinInText: true, Name: "Horse Traders", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeReaction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Buys += 1
 		owner.Coins += 3
 		for i := 0; i < 2; i++ {
@@ -72,7 +72,7 @@ func registerCornucopiaCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "tournament", Name: "Tournament", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "tournament", HasCoinInText: true, Name: "Tournament", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Actions += 1
 		if owner.Hand["province"] > 0 && owner.DiscardCardFromHand("province", 1) {
 			owner.Draw(1)
@@ -82,7 +82,7 @@ func registerCornucopiaCards() {
 		}
 		_ = owner.Gain(kingdom, "duchy", 1)
 	}})
-	RegisterCard(&Card{ID: "young_witch", Name: "Young Witch", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "young_witch", Name: "Young Witch", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(2)
 		for i := 0; i < 2; i++ {
 			_ = discardIfAble(owner, opponent, kingdom)
@@ -91,7 +91,7 @@ func registerCornucopiaCards() {
 			_ = opponent.Gain(kingdom, "curse", 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "harvest", Name: "Harvest", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "harvest", HasCoinInText: true, Name: "Harvest", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		revealed := revealTopNCards(owner, 4)
 		seen := map[string]bool{}
 		for _, id := range revealed {
@@ -155,7 +155,7 @@ func registerCornucopiaCards() {
 		}
 		owner.Discard = append(owner.Discard, revealed...)
 	}})
-	RegisterCard(&Card{ID: "jester", Name: "Jester", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "jester", HasCoinInText: true, Name: "Jester", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		if AttackBlocked(opponent) {
 			return

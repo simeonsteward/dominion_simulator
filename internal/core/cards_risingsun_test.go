@@ -755,3 +755,27 @@ func TestRisingsunSicknessModeOverride(t *testing.T) {
 		t.Fatalf("sickness forced curse_topdeck on 7-card hand: hand=%d deck=%v cards=%v, want curse on top, hand 7", totalInHand(p2), p2.Deck, p2.Cards)
 	}
 }
+
+// Phase 6B (Capitalism): HasCoinInText iff the printed wiki text has a
+// +Coin amount (+[N] / split |+|[N]). Clear positives across files and
+// negatives for bare cost [N] and Debt [ND] amounts.
+func TestCapitalismHasCoinInTextPhase6B(t *testing.T) {
+	wantTrue := []string{
+		"herbalist",      // Alchemy: +[1]
+		"scavenger",      // Dark Ages: +[2]
+		"merchant_guild", // Guilds: +[1]
+		"kitsune",        // Rising Sun: |+|[2] option
+		"tea_house",      // Rising Sun: |+|[2]
+	}
+	for _, id := range wantTrue {
+		if !MustCard(id).HasCoinInText {
+			t.Fatalf("%s HasCoinInText=false, want true", id)
+		}
+	}
+	// Negatives: bare cost reference and Debt-only amount.
+	for _, id := range []string{"university", "craftsman"} { // "costing up to [5]"; only +[2D] Debt
+		if MustCard(id).HasCoinInText {
+			t.Fatalf("%s HasCoinInText=true, want false", id)
+		}
+	}
+}

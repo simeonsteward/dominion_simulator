@@ -53,11 +53,19 @@ import "sort"
 // with owner == actor), which now wire Tax (pile Debt tokens taken
 // on gain), the Gathering pile-VP counters (Farmers' Market, Temple,
 // Wild Hunt), Archive's set-aside duration, and Tomb (+1VP per card
-// trashed, WatchTrashEffect). The VP-pool / bidding / chosen-pile
-// Landmarks (Aqueduct, Arena, Basilica, Baths, Battlefield,
-// Colonnade, Defiled Shrine, Labyrinth, Mountain Pass, Obelisk) still
-// score 0: each needs pool/setup state that cannot be stored — see
-// registerEmpiresLandscapes for the per-Landmark reason.
+// trashed, WatchTrashEffect). Wave 6 LandmarkTokens now wire the
+// gain-triggered pool Landmarks (Aqueduct, Basilica, Battlefield,
+// Colonnade, Defiled Shrine, Labyrinth) as per-player taken-VP token
+// counts read back by LandmarkScore — see registerEmpiresLandscapes
+// for the communal-pool and Buy-phase deviations. Arena, Baths,
+// Mountain Pass and Obelisk still score 0: each needs a trigger hook
+// or setup/bid state that does not exist — see there per Landmark.
+//
+// HasCoinInText (Wave 6, Capitalism): set on the Empires Action cards
+// whose module text contains a +$ amount (a bare $ amount, e.g.
+// Engineer's "costing up to $4", does not count): catapult,
+// chariot_race, farmers_market, gladiator, legionary, emporium,
+// sacrifice, villa, opulent_castle.
 //
 // Engine approximations (effects otherwise follow wiki text):
 //   - Split piles and Castles are separate cards with their own supply
@@ -90,8 +98,11 @@ import "sort"
 //     Enchantress's opponent-cantrip effect (no opponent ActionPhase
 //     hook), Charm's next-gain mode (WatchGainEffect now exists, but
 //     a SetAside marker was rejected as messy/unsafe — see Charm),
-//     the VP-pool Landmarks and Mountain Pass/Obelisk (no pool, setup,
-//     or chosen-pile storage — see registerEmpiresLandscapes), and
+//     the pool Landmarks (Territory tokens are per-player taken counts:
+//     no communal pool caps, and Buy-phase-only triggers fire on any
+//     gain — see registerEmpiresLandscapes), Arena/Baths (no
+//     buy-phase-start / end-of-turn landscape hook) and Mountain
+//     Pass/Obelisk (no bid / chosen-pile setup state), and
 //     Groundskeeper's observer trigger for non-Empires Victory gains
 //     (see Groundskeeper).
 
@@ -158,7 +169,7 @@ func registerEmpiresCards() {
 	// each other player discards down to 3 cards. The +$1 and the trash
 	// are the owner's own effects (always happen); the Curse/discard
 	// parts are the Attack and are skipped when AttackBlocked(opponent).
-	RegisterCard(&Card{ID: "catapult", Name: "Catapult", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "catapult", Name: "Catapult", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeAttack), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 1
 		trash := empiresTrashChosenCard(owner, opponent, kingdom)
 		if trash == "" || opponent == nil || AttackBlocked(opponent) {
@@ -203,7 +214,7 @@ func registerEmpiresCards() {
 	// their deck). If yours costs more (component-wise Coin/Debt/Potion),
 	// +$1 and +1VP. (Exact, using empiresCostsMore.) Wave-5: no
 	// player choice point; nothing to migrate.
-	RegisterCard(&Card{ID: "chariot_race", Name: "Chariot Race", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "chariot_race", Name: "Chariot Race", Cost: 3, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, _ *Kingdom) {
 		owner.Actions += 1
 		mine, mineOK := owner.RemoveTopDeck()
 		if mineOK {
@@ -421,7 +432,7 @@ func registerEmpiresCards() {
 	// Cleanup rather than trashed). Nil/no-pile kingdom fallback:
 	// AddPileCounter fails and the card pays a flat $1 (its first-play
 	// value), matching the old PileCounter+1 reading of an empty pile.
-	RegisterCard(&Card{ID: "farmers_market", Name: "Farmers' Market", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "farmers_market", Name: "Farmers' Market", Cost: 3, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Buys += 1
 		if pile := kingdom.PileCounter("farmers_market"); pile >= 4 {
 			owner.VPTokens += pile
@@ -457,7 +468,7 @@ func registerEmpiresCards() {
 	// (cheapest first); on failure the $1 is exact and one Gladiator is
 	// removed from its supply pile to the trash — Fortune is a separate
 	// pile in this engine, so uncovering is implicit (see file header).
-	RegisterCard(&Card{ID: "gladiator", Name: "Gladiator", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "gladiator", Name: "Gladiator", Cost: 3, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		revealed := empiresGladiatorReveal(owner, opponent)
 		if revealed != "" && opponent.Hand[revealed] > 0 {
@@ -526,7 +537,7 @@ func registerEmpiresCards() {
 	// if you do, each other player discards down to 2 cards, then draws
 	// a card. Heuristic always reveals Gold when held; the discard/draw
 	// Attack part is skipped when AttackBlocked(opponent) (+$3 always).
-	RegisterCard(&Card{ID: "legionary", Name: "Legionary", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "legionary", Name: "Legionary", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 3
 		if owner.Hand["gold"] > 0 && opponent != nil && !AttackBlocked(opponent) {
 			discardDownTo(opponent, owner, kingdom, 2)
@@ -541,7 +552,7 @@ func registerEmpiresCards() {
 	// would move/trash the played card diverge). Choice heuristic:
 	// owner's BuyPriority order, then alphabetical supply. Fallback if
 	// no eligible supply Action: +1 Card, +1 Action (documented).
-	RegisterCard(&Card{ID: "overlord", Name: "Overlord", Cost: 0, DebtCost: 8, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "overlord", Name: "Overlord", Cost: 0, DebtCost: 8, Types: cardTypes(CardTypeAction, CardTypeCommand), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		id := empiresBestSupplyAction(owner, kingdom)
 		if id == "" || MustCard(id).PlayAction == nil {
 			owner.Draw(1)
@@ -571,7 +582,7 @@ func registerEmpiresCards() {
 	// Emporium $5, Action: +1 Card, +1 Action, +$1. When you gain this,
 	// if you have 5+ Action cards in play, +2VP (wiki verified;
 	// OnGainEffect, counting Action copies in play).
-	RegisterCard(&Card{ID: "emporium", Name: "Emporium", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "emporium", Name: "Emporium", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Coins += 1
@@ -603,7 +614,7 @@ func registerEmpiresCards() {
 	// bonuses for multi-type cards). (Exact.) Wave-5: left as-is —
 	// the bonuses are forced by the trashed card's types and the
 	// trash pick already follows the owner's trash priorities.
-	RegisterCard(&Card{ID: "sacrifice", Name: "Sacrifice", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "sacrifice", Name: "Sacrifice", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		trash := empiresTrashChosenCard(owner, opponent, kingdom)
 		if trash == "" {
 			return
@@ -675,7 +686,7 @@ func registerEmpiresCards() {
 	// ActionPhase -> PlayTreasures -> PurchasePhase in fixed order and
 	// no hook can re-enter the Action phase, so buying a Villa does
 	// not let the engine play more Actions this turn.
-	RegisterCard(&Card{ID: "villa", Name: "Villa", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "villa", Name: "Villa", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Actions += 2
 		owner.Buys += 1
 		owner.Coins += 1
@@ -727,7 +738,7 @@ func registerEmpiresCards() {
 	// Castle you have (counting itself). No printed on-gain; the
 	// OnGainEffect exists only to run the Groundskeeper check (see
 	// Groundskeeper) when this Victory card is gained.
-	RegisterCard(&Card{ID: "humble_castle", Name: "Humble Castle", Cost: 3, Types: cardTypes(CardTypeTreasure, CardTypeVictory), Coin: 1, PlayTreasure: func(owner *Player, quantity int) {
+	RegisterCard(&Card{ID: "humble_castle", Name: "Humble Castle", Cost: 3, Types: cardTypes(CardTypeTreasure, CardTypeVictory, CardTypeCastle), Coin: 1, PlayTreasure: func(owner *Player, quantity int) {
 		owner.Coins += quantity
 	}, Points: func(owner *Player) int { return empiresCastleCount(owner) }, OnGainEffect: func(owner, _ *Player, _ *Kingdom) {
 		empiresGroundskeeperGainCheck(owner)
@@ -741,7 +752,7 @@ func registerEmpiresCards() {
 	// nested Silver gain inside a hook does not refire hooks —
 	// hookDepth guard; Silver has no OnGainEffect anyway). The
 	// OnGainEffect also runs the Groundskeeper check (see there).
-	RegisterCard(&Card{ID: "crumbling_castle", Name: "Crumbling Castle", Cost: 4, Types: cardTypes(CardTypeVictory), Points: func(*Player) int { return 1 }, OnGainEffect: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "crumbling_castle", Name: "Crumbling Castle", Cost: 4, Types: cardTypes(CardTypeVictory, CardTypeCastle), Points: func(*Player) int { return 1 }, OnGainEffect: func(owner, _ *Player, kingdom *Kingdom) {
 		empiresGroundskeeperGainCheck(owner)
 		owner.VPTokens++
 		_ = owner.Gain(kingdom, "silver", 1)
@@ -757,7 +768,7 @@ func registerEmpiresCards() {
 	// supply pile (paper: only the top Castle card can be gained).
 	// (No printed on-gain; OnGainEffect below is only the Groundskeeper
 	// check, as for Humble Castle.)
-	RegisterCard(&Card{ID: "small_castle", Name: "Small Castle", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeVictory), Points: func(*Player) int { return 2 }, OnGainEffect: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "small_castle", Name: "Small Castle", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeVictory, CardTypeCastle), Points: func(*Player) int { return 2 }, OnGainEffect: func(owner, _ *Player, _ *Kingdom) {
 		empiresGroundskeeperGainCheck(owner)
 	}, PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		trash := empiresCastleInHand(owner, "small_castle")
@@ -782,7 +793,7 @@ func registerEmpiresCards() {
 	// Groundskeeper check. Approx: the "during your turn" qualifier
 	// cannot be enforced — hooks carry no turn-owner flag — so a
 	// Haunted Castle gained on an opponent's turn also fires here.
-	RegisterCard(&Card{ID: "haunted_castle", Name: "Haunted Castle", Cost: 6, Types: cardTypes(CardTypeVictory), Points: func(*Player) int { return 2 }, OnGainEffect: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "haunted_castle", Name: "Haunted Castle", Cost: 6, Types: cardTypes(CardTypeVictory, CardTypeCastle), Points: func(*Player) int { return 2 }, OnGainEffect: func(owner, opponent *Player, kingdom *Kingdom) {
 		empiresGroundskeeperGainCheck(owner)
 		_ = owner.Gain(kingdom, "gold", 1)
 		empiresOpponentPutsOnDeck(owner, opponent, kingdom)
@@ -794,7 +805,7 @@ func registerEmpiresCards() {
 	// (discarding the played copy from hand would resurrect it).
 	// (No printed on-gain; OnGainEffect below is only the Groundskeeper
 	// check, as for Humble Castle.)
-	RegisterCard(&Card{ID: "opulent_castle", Name: "Opulent Castle", Cost: 7, Types: cardTypes(CardTypeAction, CardTypeVictory), Points: func(*Player) int { return 3 }, OnGainEffect: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "opulent_castle", Name: "Opulent Castle", Cost: 7, Types: cardTypes(CardTypeAction, CardTypeVictory, CardTypeCastle), HasCoinInText: true, Points: func(*Player) int { return 3 }, OnGainEffect: func(owner, _ *Player, _ *Kingdom) {
 		empiresGroundskeeperGainCheck(owner)
 	}, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		ids := make([]string, 0, len(owner.Hand))
@@ -822,7 +833,7 @@ func registerEmpiresCards() {
 	// otherwise up to 3 Estates (per-copy gains). Also runs the
 	// Groundskeeper check for the Castle itself; nested Duchy/Estate
 	// gains inside this hook do not refire OnGainEffect (hookDepth).
-	RegisterCard(&Card{ID: "sprawling_castle", Name: "Sprawling Castle", Cost: 8, Types: cardTypes(CardTypeVictory), Points: func(*Player) int { return 4 }, OnGainEffect: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "sprawling_castle", Name: "Sprawling Castle", Cost: 8, Types: cardTypes(CardTypeVictory, CardTypeCastle), Points: func(*Player) int { return 4 }, OnGainEffect: func(owner, _ *Player, kingdom *Kingdom) {
 		empiresGroundskeeperGainCheck(owner)
 		if kingdom != nil && kingdom.PileAvailable("duchy") {
 			_ = owner.Gain(kingdom, "duchy", 1)
@@ -839,7 +850,7 @@ func registerEmpiresCards() {
 	// 5VP is the printed Points — but a Grand gained to hand would be,
 	// as printed reveal resolves after the gain). OnGainEffect also
 	// runs the Groundskeeper check.
-	RegisterCard(&Card{ID: "grand_castle", Name: "Grand Castle", Cost: 9, Types: cardTypes(CardTypeVictory), Points: func(*Player) int { return 5 }, OnGainEffect: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "grand_castle", Name: "Grand Castle", Cost: 9, Types: cardTypes(CardTypeVictory, CardTypeCastle), Points: func(*Player) int { return 5 }, OnGainEffect: func(owner, _ *Player, _ *Kingdom) {
 		empiresGroundskeeperGainCheck(owner)
 		owner.VPTokens += empiresVictoryHandAndPlay(owner)
 	}})
@@ -847,7 +858,7 @@ func registerEmpiresCards() {
 	// King's Castle $10, Victory: worth 2VP per Castle you have
 	// (counting itself). No printed on-gain; OnGainEffect is only the
 	// Groundskeeper check (see Humble Castle).
-	RegisterCard(&Card{ID: "kings_castle", Name: "King's Castle", Cost: 10, Types: cardTypes(CardTypeVictory), Points: func(owner *Player) int {
+	RegisterCard(&Card{ID: "kings_castle", Name: "King's Castle", Cost: 10, Types: cardTypes(CardTypeVictory, CardTypeCastle), Points: func(owner *Player) int {
 		return 2 * empiresCastleCount(owner)
 	}, OnGainEffect: func(owner, _ *Player, _ *Kingdom) {
 		empiresGroundskeeperGainCheck(owner)
@@ -1553,47 +1564,95 @@ func registerEmpiresLandscapes() {
 
 	// ---- Landmarks (21) ----
 	// End-state scoring landmarks are computed from (owner, opponent,
-	// kingdom) only. Tomb is now wired mid-game via WatchTrashEffect
+	// kingdom) only. Tomb is wired mid-game via WatchTrashEffect
 	// (+1VP token per card trashed; its LandmarkScore stays 0 so the
-	// VP is not double-counted at scoring). The VP-pool landmarks
-	// (Aqueduct, Arena, Basilica, Baths, Battlefield, Colonnade,
-	// Defiled Shrine, Labyrinth), Mountain Pass (first-Province
-	// bidding) and Obelisk (chosen pile) still score 0 — Wave 3's
-	// Watch* hooks could fire their triggers (shared landscapes fire
-	// owner == actor), but the state they need cannot be stored from
-	// this file: there is no Kingdom pool field and landscapes never
-	// get a supply pile for AddPileCounter to hold the communal pool
-	// counter on (reusing an unrelated pile's Counter would collide
-	// with Tax Gathering/other pool tokens on Silver/Gold/Action
-	// piles), and there is no setup hook or once-per-kingdom flag to
-	// seed the printed setup VP amounts (8VP per Silver/Gold pile,
-	// 6VP per player, 2VP per Action pile) — lazy seeding has no
-	// reliable guard because pool counters legitimately drain to 0.
-	// Each such Landmark's comment below states its precise missing
-	// piece. Arena and Baths additionally lack their trigger window
-	// entirely (no buy-phase-start / end-of-turn landscape hook).
+	// VP is not double-counted at scoring).
+	//
+	// Wave 6 wired the gain-triggered pool Landmarks (Aqueduct,
+	// Basilica, Battlefield, Colonnade, Defiled Shrine, Labyrinth)
+	// via WatchGainEffect (shared landscapes fire with
+	// owner == other == actor, so the watcher resolves the gainer as
+	// the actor) + LandmarkTokens: each awards taken VP into the
+	// gainer's own "<landmark>" token count, and LandmarkScore reads
+	// LandmarkTokenCount(owner, "<landmark>"). Aqueduct and Defiled
+	// Shrine additionally keep a per-player "<landmark>_pool" count
+	// for the VP moved onto the landmark, which the take trigger
+	// sweeps into the scored count (empiresLandmarkTakePool).
+	// Shared deviations of all six, precisely:
+	//   - Communal pool caps and setup seeding are NOT modelled: the
+	//     printed pools (6VP per player here, 8VP on each of the
+	//     Silver/Gold piles, 2VP on each non-Gathering Action pile)
+	//     are shared game state, but LandmarkTokens is per-player
+	//     taken VP and there is no Kingdom pool field / setup hook
+	//     in this file's reach (a landmark has no supply pile for
+	//     AddPileCounter, and borrowing another pile's Counter would
+	//     collide with Tax Debt / Gathering VP there). Taken tokens
+	//     are therefore uncapped and a player can only take from
+	//     "their own" moved pool on Aqueduct/Defiled Shrine, where
+	//     printed play takes the whole communal pool.
+	//   - Buy-phase-only triggers (Basilica, Colonnade, Defiled
+	//     Shrine's Curse take) fire on ANY gain: WatchGainEffect
+	//     carries no phase or turn-owner information (same accepted
+	//     deviation as Tax above). Basilica's check reads Coins at
+	//     watch time (post-buy leftover, before OverpayEffect), so
+	//     an overpay gain can award where the printed timing (pay
+	//     overpay first) would not.
+	//   - Watchers fire once per Gain* call, not per copy, so a
+	//     multi-copy gain (Gain(id, 2)) triggers once where the
+	//     printed text triggers per card (same deviation as Tomb);
+	//     gains made inside another hook are likewise suppressed by
+	//     the shared hookDepth guard, as are direct addToDiscard
+	//     gains that bypass the central paths.
+	//   - Setup gains are excluded by the TurnNumber<=0 guard in
+	//     empiresLandmarkGainActor (Initialize gains the starting
+	//     Coppers/Heirloom through Gain with landscapes already
+	//     selected); the same guard also skips a not-yet-took-a-turn
+	//     opponent's gains on the very first turn (Tax precedent).
+	// Arena, Baths, Mountain Pass and Obelisk still score 0 — each
+	// comment below states its precise missing hook/state.
 
-	// Aqueduct, Landmark: When you gain a Treasure, move 1VP from its
-	// pile to this. When you gain a Victory card, take the VP from
-	// here. Setup: put 8VP on the Silver and Gold piles. Scores 0:
-	// WatchGainEffect could fire both triggers, but the communal
-	// "VP here" pool has no pile to hold its PileCounter on (this
-	// landmark has no supply pile, and borrowing e.g. the Copper
-	// pile's Counter collides with Tax Debt on that pile), and the
-	// 8VP-per-pile seeding has no setup hook/once-flag (Silver/Gold
-	// counters draining to 0 makes lazy-seed detection unreliable).
-	// Per-player earnings could not be reconstructed at scoring time
-	// either — they would have to be paid as VPTokens at Victory-gain
-	// time, which needs the pool storage above first.
-	RegisterCard(&Card{ID: "aqueduct", Name: "Aqueduct", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, opponent *Player, kingdom *Kingdom) int { return 0 }})
+	// Aqueduct, Landmark (module verified — NOT a flat rate per
+	// Victory gain): When you gain a Treasure, move 1VP from its pile
+	// to this. When you gain a Victory card, take the VP from here
+	// (all of it). Setup: put 8VP on the Silver and Gold piles.
+	// Wired via WatchGainEffect + LandmarkTokens: gaining a Silver or
+	// Gold adds 1 to the gainer's "aqueduct_pool" count (the piles
+	// setup seeds with 8VP are the only Treasure piles that normally
+	// bear tokens); gaining a Victory card sweeps the gainer's pool
+	// into their scored "aqueduct" count — LandmarkScore returns
+	// that count, so tokens still sitting in the pool at game end
+	// do not score. For a card that is both Treasure and Victory the
+	// printed order is the gainer's choice; here the take resolves
+	// before the move. Deviations beyond the shared pool-Landmark
+	// ones (see the Landmarks header): other Treasures bearing VP
+	// tokens only via other effects (a Capitalism Farmers' Market,
+	// a rotated split-pile Treasure routed here instead of Defiled
+	// Shrine, etc.) never move a token, and pool tokens an opponent
+	// moved cannot be taken by this player (per-player pools).
+	RegisterCard(&Card{ID: "aqueduct", Name: "Aqueduct", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, _ *Player, _ *Kingdom) int {
+		return LandmarkTokenCount(owner, "aqueduct")
+	}, WatchGainEffect: func(owner, other *Player, _ *Kingdom, gainedID string) {
+		actor := empiresLandmarkGainActor(owner, other)
+		if actor == nil || !IsCard(gainedID) {
+			return
+		}
+		if MustCard(gainedID).HasType(CardTypeVictory) {
+			empiresLandmarkTakePool(actor, "aqueduct_pool", "aqueduct")
+		}
+		if gainedID == "silver" || gainedID == "gold" {
+			AddLandmarkToken(actor, "aqueduct_pool", 1)
+		}
+	}})
 
 	// Arena, Landmark: At the start of your Buy phase, you may discard
 	// an Action card. If you do, take 2VP from here. Setup: put 6VP
-	// here per player. Scores 0: in addition to Aqueduct's missing
-	// pool storage and seeding, there is no buy-phase-start landscape
-	// hook at all (TurnStartEffect fires only for owned Projects and
-	// activated prophecies, EndOfBuyEffect only at buy-phase end),
-	// so the discard-and-take trigger cannot be fired.
+	// here per player. Scores 0: LandmarkTokens could hold the taken
+	// VP, but there is no buy-phase-start landscape hook to fire the
+	// discard-and-take trigger from this file (TurnStartEffect fires
+	// only for owned Projects and activated prophecies at turn start,
+	// EndOfBuyEffect only at buy-phase end, and PurchasePhase exposes
+	// no pre-buy landscape step). WatchGain/WatchBuy cannot stand in:
+	// the trigger is a voluntary discard before any buy/gain.
 	RegisterCard(&Card{ID: "arena", Name: "Arena", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, opponent *Player, kingdom *Kingdom) int { return 0 }})
 
 	// Bandit Fort, Landmark: When scoring, -2VP for each Silver and
@@ -1605,49 +1664,114 @@ func registerEmpiresLandscapes() {
 		return -2 * (owner.Cards["silver"] + owner.Cards["gold"])
 	}})
 
-	// Basilica, Landmark: When you gain a card in your Buy phase, if
-	// you have $2 or more, take 2VP from here. Setup: put 6VP here per
-	// player. Scores 0: WatchGainEffect could fire the gain trigger
-	// (with Tax's no-phase-information deviation), but the communal
-	// pool has no pile to hold its counter on and the 6VP-per-player
-	// seeding has no setup hook/once-flag — see Aqueduct.
-	RegisterCard(&Card{ID: "basilica", Name: "Basilica", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, opponent *Player, kingdom *Kingdom) int { return 0 }})
+	// Basilica, Landmark (module verified): When you gain a card in
+	// your Buy phase, if you have $2 or more, take 2VP from here.
+	// Setup: put 6VP here per player. Wired via WatchGainEffect: a
+	// gain watcher that sees the gainer holding >= $2 at watch time
+	// (in PurchasePhase the buy's cost is already deducted, and
+	// OnGain coin bonuses have already landed) adds 2 taken tokens.
+	// Not a trash trigger. Deviations: see the Landmarks header
+	// (any-phase gains count, communal pool uncapped, per-call and
+	// hookDepth suppression, overpay timing).
+	RegisterCard(&Card{ID: "basilica", Name: "Basilica", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, _ *Player, _ *Kingdom) int {
+		return LandmarkTokenCount(owner, "basilica")
+	}, WatchGainEffect: func(owner, other *Player, _ *Kingdom, _ string) {
+		actor := empiresLandmarkGainActor(owner, other)
+		if actor == nil {
+			return
+		}
+		if actor.Coins >= 2 {
+			AddLandmarkToken(actor, "basilica", 2)
+		}
+	}})
 
 	// Baths, Landmark: When you end your turn without having gained a
 	// card, take 2VP from here. Setup: put 6VP here per player.
-	// Scores 0: in addition to the missing pool storage/seeding (see
-	// Aqueduct), there is no end-of-turn landscape hook (CleanupEffect
-	// fires only for cards in play, and a Landmark is never in play),
-	// so "ended your turn without gaining" cannot be fired.
+	// Scores 0: LandmarkTokens could hold the taken VP, but there is
+	// no end-of-turn landscape hook to fire it from this file
+	// (CleanupEffect fires only for cards in play, and a Landmark is
+	// never in play; TurnStartEffect/EndOfBuyEffect are the wrong
+	// windows), and LandmarkScore at game end cannot reconstruct
+	// which past turns had no gain (GainedThisTurn resets every
+	// Cleanup). The text is end-of-turn-triggered, not gain-based,
+	// so no watcher can express it.
 	RegisterCard(&Card{ID: "baths", Name: "Baths", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, opponent *Player, kingdom *Kingdom) int { return 0 }})
 
-	// Battlefield, Landmark: When you gain a Victory card, take 2VP
-	// from here. Setup: put 6VP here per player. Scores 0: WatchGain
-	// could fire on Victory gains and pay VPTokens immediately (final
-	// state alone cannot reconstruct them), but the communal pool
-	// has no pile to hold its counter on and the 6VP-per-player
-	// seeding has no setup hook/once-flag — see Aqueduct.
-	RegisterCard(&Card{ID: "battlefield", Name: "Battlefield", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, opponent *Player, kingdom *Kingdom) int { return 0 }})
+	// Battlefield, Landmark (module verified): When you gain a
+	// Victory card, take 2VP from here (bought or gained any way).
+	// Setup: put 6VP here per player. Wired via WatchGainEffect:
+	// +2 taken tokens on any Victory gain. Not opponent-relative —
+	// the amount is flat, whoever gained the card. Deviations: see
+	// the Landmarks header (communal pool uncapped, per-call and
+	// hookDepth suppression).
+	RegisterCard(&Card{ID: "battlefield", Name: "Battlefield", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, _ *Player, _ *Kingdom) int {
+		return LandmarkTokenCount(owner, "battlefield")
+	}, WatchGainEffect: func(owner, other *Player, _ *Kingdom, gainedID string) {
+		actor := empiresLandmarkGainActor(owner, other)
+		if actor == nil || !IsCard(gainedID) {
+			return
+		}
+		if MustCard(gainedID).HasType(CardTypeVictory) {
+			AddLandmarkToken(actor, "battlefield", 2)
+		}
+	}})
 
-	// Colonnade, Landmark: When you gain an Action card in your Buy
-	// phase, if you have a copy of it in play, take 2VP from here.
-	// Setup: put 6VP here per player. Scores 0: the trigger is
-	// expressible via WatchGainEffect (gained Action + copy in play,
-	// with Tax's phase deviation), but the communal pool has no pile
-	// to hold its counter on and the seeding has no setup hook —
-	// see Aqueduct.
-	RegisterCard(&Card{ID: "colonnade", Name: "Colonnade", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, opponent *Player, kingdom *Kingdom) int { return 0 }})
+	// Colonnade, Landmark (module verified — NOT a distinct-card-
+	// gained bonus): When you gain an Action card in your Buy phase,
+	// if you have a copy of it in play, take 2VP from here (2VP per
+	// copy gained, not per copy in play). Setup: put 6VP here per
+	// player. Wired via WatchGainEffect: +2 taken tokens when the
+	// gained card is an Action and countInPlay(actor, gainedID) > 0
+	// at watch time (the just-gained copy is in discard, never in
+	// play, so it cannot satisfy its own condition; a copy played
+	// this turn counts even though a Buy-phase gain happens after
+	// the Action phase). Deviations: see the Landmarks header
+	// (any-phase gains count, communal pool uncapped, per-call and
+	// hookDepth suppression).
+	RegisterCard(&Card{ID: "colonnade", Name: "Colonnade", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, _ *Player, _ *Kingdom) int {
+		return LandmarkTokenCount(owner, "colonnade")
+	}, WatchGainEffect: func(owner, other *Player, _ *Kingdom, gainedID string) {
+		actor := empiresLandmarkGainActor(owner, other)
+		if actor == nil || !IsCard(gainedID) {
+			return
+		}
+		if MustCard(gainedID).HasType(CardTypeAction) && countInPlay(actor, gainedID) > 0 {
+			AddLandmarkToken(actor, "colonnade", 2)
+		}
+	}})
 
-	// Defiled Shrine, Landmark: When you gain an Action, move 1VP from
-	// its pile to this. When you gain a Curse in your Buy phase, take
-	// the VP from this. Setup: put 2VP on each non-Gathering Action
-	// Supply pile. Scores 0: WatchGainEffect could fire both
-	// triggers, but the communal pool has no pile to hold its counter
-	// on, the 2VP-per-Action-pile seeding has no setup hook/once-flag
-	// (Action pile counters also collide with Tax Debt), and the
-	// ~390-pile auto-supply makes "each Action pile" ill-defined
-	// beyond the chosen kingdom — see Aqueduct.
-	RegisterCard(&Card{ID: "defiled_shrine", Name: "Defiled Shrine", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, opponent *Player, kingdom *Kingdom) int { return 0 }})
+	// Defiled Shrine, Landmark (module verified — a move/take pool
+	// like Aqueduct, not a bidding landmark): When you gain an
+	// Action, move 1VP from its pile to this. When you gain a Curse
+	// in your Buy phase, take the VP from this (all of it). Setup:
+	// put 2VP on each non-Gathering Action Supply pile. Wired via
+	// WatchGainEffect + LandmarkTokens: gaining a non-Gathering
+	// Action adds 1 to the gainer's "defiled_shrine_pool" count;
+	// gaining a Curse sweeps that pool into their scored
+	// "defiled_shrine" count (LandmarkScore returns it; pool tokens
+	// left at game end do not score). Gathering piles (Farmers'
+	// Market, Temple, Wild Hunt — empiresTaxIgnoresPile) never move
+	// a token here: their PileCounter already holds Gathering VP in
+	// this engine, and setup seeds no Defiled tokens on them.
+	// Deviations beyond the shared pool-Landmark ones (see the
+	// Landmarks header): the Curse take fires on any-phase Curse
+	// gains, and pool tokens an opponent moved cannot be taken by
+	// this player (per-player pools).
+	RegisterCard(&Card{ID: "defiled_shrine", Name: "Defiled Shrine", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, _ *Player, _ *Kingdom) int {
+		return LandmarkTokenCount(owner, "defiled_shrine")
+	}, WatchGainEffect: func(owner, other *Player, _ *Kingdom, gainedID string) {
+		actor := empiresLandmarkGainActor(owner, other)
+		if actor == nil || !IsCard(gainedID) {
+			return
+		}
+		if gainedID == "curse" {
+			empiresLandmarkTakePool(actor, "defiled_shrine_pool", "defiled_shrine")
+			return
+		}
+		if MustCard(gainedID).HasType(CardTypeAction) && !empiresTaxIgnoresPile(gainedID) {
+			AddLandmarkToken(actor, "defiled_shrine_pool", 1)
+		}
+	}})
 
 	// Fountain, Landmark: When scoring, 15VP if you have at least 10
 	// Coppers.
@@ -1682,13 +1806,31 @@ func registerEmpiresLandscapes() {
 		return score
 	}})
 
-	// Labyrinth, Landmark: When you gain a second card in one of your
-	// turns, take 2VP from here. Setup: put 6VP here per player.
-	// Scores 0: WatchGainEffect could detect the second gain of a
-	// turn (GainedThisTurn length at watch time) and pay VPTokens
-	// immediately, but the communal pool has no pile to hold its
-	// counter on and the seeding has no setup hook — see Aqueduct.
-	RegisterCard(&Card{ID: "labyrinth", Name: "Labyrinth", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, opponent *Player, kingdom *Kingdom) int { return 0 }})
+	// Labyrinth, Landmark (module verified — NOT an end-state
+	// Action/Treasure count): When you gain a second card in one of
+	// your turns, take 2VP from here (once per turn per player).
+	// Setup: put 6VP here per player. Wired via WatchGainEffect:
+	// every central Gain* path appends to GainedThisTurn before
+	// watchers fire, so len(GainedThisTurn) == 2 at watch time is
+	// exactly the second card gained this turn — add 2 taken
+	// tokens then (later gains that turn see length > 2 and pay
+	// nothing; Cleanup resets the list each turn). Deviations: see
+	// the Landmarks header (communal pool uncapped); additionally a
+	// single Gain(id, 2) call appends both copies before firing
+	// once, so it pays (the second copy is that call's second card)
+	// while a first-call Gain(id, 3) skips past length 2 and pays
+	// nothing that turn.
+	RegisterCard(&Card{ID: "labyrinth", Name: "Labyrinth", Cost: 0, Types: cardTypes(CardTypeLandmark), LandmarkScore: func(owner, _ *Player, _ *Kingdom) int {
+		return LandmarkTokenCount(owner, "labyrinth")
+	}, WatchGainEffect: func(owner, other *Player, _ *Kingdom, _ string) {
+		actor := empiresLandmarkGainActor(owner, other)
+		if actor == nil {
+			return
+		}
+		if len(actor.GainedThisTurn) == 2 {
+			AddLandmarkToken(actor, "labyrinth", 2)
+		}
+	}})
 
 	// Mountain Pass, Landmark: When you are the first player to gain a
 	// Province, each player bids once, up to 40 Debt, ending with you.
@@ -1843,6 +1985,37 @@ func registerEmpiresLandscapes() {
 		}
 		return score
 	}})
+}
+
+// empiresLandmarkGainActor resolves the gainer for a shared-landmark
+// WatchGainEffect in this file: shared landscapes fire with
+// owner == other == actor (see observers.go), so the actor is `other`
+// (falling back to `owner` when `other` is nil, mirroring Tax/Tomb).
+// It returns nil — no tokens — for a nil player and for setup gains:
+// RunGame selects landscapes before Initialize, whose starting-deck
+// Gain calls (Coppers, a Heirloom, Shelters) would otherwise fire
+// these watchers; TurnNumber is still 0 then (same guard as Tax,
+// with the same accepted first-turn-opponent deviation — see the
+// Landmarks header in registerEmpiresLandscapes).
+func empiresLandmarkGainActor(owner, other *Player) *Player {
+	actor := other
+	if actor == nil {
+		actor = owner
+	}
+	if actor == nil || actor.TurnNumber <= 0 {
+		return nil
+	}
+	return actor
+}
+
+// empiresLandmarkTakePool sweeps every token in actor's poolID count
+// into their scoreID count (Aqueduct/Defiled Shrine take triggers):
+// the pool is emptied, so a later take with an empty pool pays 0.
+func empiresLandmarkTakePool(actor *Player, poolID, scoreID string) {
+	if pool := LandmarkTokenCount(actor, poolID); pool > 0 {
+		AddLandmarkToken(actor, scoreID, pool)
+		AddLandmarkToken(actor, poolID, -pool)
+	}
 }
 
 // empiresTaxIgnoresPile reports whether Tax's Debt tokens must avoid

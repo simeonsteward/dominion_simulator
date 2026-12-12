@@ -38,10 +38,17 @@ import "sort"
 //     rest-of-turn trash bonus is now its WatchTrashEffect (fires only
 //     while a Priest is in CardsInPlay). ProjectEffect stays nil for all
 //     20 (no Renaissance Project prints a one-shot buy effect; nothing is
-//     faked at buy time). Still deferred, precisely documented per card:
-//     Capitalism (needs PlayTreasures classification in frozen core),
-//     Citadel (no first-Action-played tracking / play hook), Fleet
-//     (extra round needs RunGame end-condition support).
+//     faked at buy time).
+//   - Wave-6 hooks (docs/mechanics-hooks.md) now wire the last three
+//     Projects: Citadel is a WatchPlayEffect replaying the turn's first
+//     Action (guarded by Player.FirstActionPlayedID, set by
+//     noteActionPlayed before watchers fire); Capitalism needs no
+//     project-card hook — engine PlayTreasures plays HasCoinInText
+//     Actions as Treasures while it is owned, so this file only sets
+//     HasCoinInText on the six Renaissance Actions whose local wiki
+//     module text has a +$ amount (cargo_ship, flag_bearer, improve,
+//     patron, priest, treasurer); Fleet needs no card hook either —
+//     RunGame grants its extra round via fleetExtraTurns/HasProject.
 //   - Wave-5B choice policy (docs/mechanics-hooks.md, choices.go) is
 //     wired at: Treasurer (ChooseMode: "trash_treasure" /
 //     "gain_from_trash" / "key", default = the old gain-if-available
@@ -157,7 +164,7 @@ func registerRenaissanceCards() {
 	// Wave-5B: deliberately unmigrated — the set-aside pick has no
 	// choice point here (no gained-card capture), so there is nothing
 	// for MayDo/ChooseMode to decide.
-	RegisterCard(&Card{ID: "cargo_ship", Name: "Cargo Ship", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "cargo_ship", Name: "Cargo Ship", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 		owner.DurationMat = append(owner.DurationMat, "cargo_ship")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
@@ -210,7 +217,7 @@ func registerRenaissanceCards() {
 	// record who took the Flag, and Cleanup draws a fixed 5 — so no
 	// OnGainEffect/OnTrashEffect is registered and no benefit is faked.
 	// Deferred: engine artifact-holder state + Clean-up draw hook.
-	RegisterCard(&Card{ID: "flag_bearer", Name: "Flag Bearer", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "flag_bearer", Name: "Flag Bearer", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 	}})
 
@@ -257,7 +264,7 @@ func registerRenaissanceCards() {
 	// Action is trashed keeps the highest-cost heuristic pick (the
 	// trash-priority lists rank hand cards, not in-play cards, so
 	// migrating the pick itself would change behaviour).
-	RegisterCard(&Card{ID: "improve", Name: "Improve", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "improve", Name: "Improve", Cost: 3, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 	}, CleanupEffect: func(owner, opponent *Player, kingdom *Kingdom) {
 		if owner.MayDo("improve", opponent, kingdom, true) {
@@ -324,7 +331,7 @@ func registerRenaissanceCards() {
 	// Reveals by other cards/effects do not trigger it here.
 	// Wave-5B: unmigrated — this Reaction is reactive (no decision
 	// point when it fires), so MayDo/ChooseMode have nothing to gate.
-	RegisterCard(&Card{ID: "patron", Name: "Patron", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeReaction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "patron", Name: "Patron", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeReaction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Villagers += 1
 		owner.Coins += 2
 	}})
@@ -342,7 +349,7 @@ func registerRenaissanceCards() {
 	// Priest has taken effect. Documented deviation: watcher dispatch
 	// dedups per watched ID per event, so two Priests in play pay +$2
 	// total per trash here, not +$2 each as printed.
-	RegisterCard(&Card{ID: "priest", Name: "Priest", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "priest", Name: "Priest", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		_ = renaissanceTrashMandatory(owner, opponent, kingdom)
 	}, WatchTrashEffect: func(owner, other *Player, _ *Kingdom, _ string) {
@@ -527,7 +534,7 @@ func registerRenaissanceCards() {
 	// default branch. Forcing a branch whose target is absent is a
 	// no-op (the chosen branch simply does nothing). There is no
 	// Coffers-per-discard effect on the real card.
-	RegisterCard(&Card{ID: "treasurer", Name: "Treasurer", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "treasurer", Name: "Treasurer", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 3
 		defaultMode := renaissanceTreasurerDefaultMode(kingdom)
 		mode := owner.ChooseMode("treasurer", opponent, kingdom, defaultMode)
@@ -582,10 +589,11 @@ func registerRenaissanceCards() {
 //	deviation named on the card. Project watchers fire only for their
 //	owner via the Projects zone. 17 of 20 are in this class.
 //
-//	Deferred (remains): Capitalism, Citadel, Fleet — each names the
-//	exact missing core support (PlayTreasures classification,
-//	first-action-played tracking / play hook, RunGame extra round).
-//	Nothing is faked for these.
+//	Implemented (Wave-6 hooks, Phase-6B plug-in): Citadel via
+//	WatchPlayEffect; Capitalism and Fleet need no project-card hook —
+//	Capitalism is engine PlayTreasures/playAsTreasure driven by
+//	HasCoinInText on the Kingdom Actions, and Fleet's extra round is
+//	engine RunGame flow via fleetExtraTurns/HasProject("fleet").
 //
 // No project is Buy-effect-only: every printed Project text is a
 // continuing ability, not a one-shot.
@@ -630,15 +638,21 @@ func registerRenaissanceProjects() {
 
 	// Capitalism ($5, Project) — "During your turns, Actions with +$
 	// amounts in their text are also Treasures."
-	// Deferred (remains): needs PlayTreasures classification in frozen
-	// core. playTreasureFromHand (player.go) refuses any card without
-	// CardTypeTreasure, and Card has no "+$ in text" classification
-	// field, so neither core nor this file can mark an Action as
-	// Capitalism-playable-as-Treasure. When core adds it, PlayTreasures
-	// must accept Actions whose text has a +$ amount (this file's
-	// qualifying cards: cargo_ship, flag_bearer, improve, patron,
-	// priest, treasurer — Inventor is expressly excluded by the
-	// rulebook: its text has -$1, not +$). Not faked here.
+	// Phase-6B (Wave 6): implemented in engine PlayTreasures
+	// (player.go playAsTreasure) — while this project is owned, every
+	// HasCoinInText Action in hand is played as a Treasure in the Buy
+	// phase at no Action cost; the project card itself needs no hook.
+	// HasCoinInText is set above on this set's Actions whose local
+	// .wiki-cache/modules/Module_<Card>.txt English text contains a
+	// +$ amount (verified per card): cargo_ship (+$2), flag_bearer
+	// (+$2), improve (+$2; its bare $1-more clause does not
+	// disqualify it — the Capitalism FAQ names Improve as affected),
+	// patron (+$2), priest (+$2), treasurer (+$3). Inventor is
+	// expressly excluded (bare $4/$1 amounts, no +$ — the FAQ's other
+	// example), as are all other Renaissance Actions (checked: no
+	// "+$" and no "worth $N" coin text). Treasures (ducat, spices,
+	// scepter) are skipped: they already play as Treasures and
+	// playAsTreasure requires a non-Treasure Action.
 	RegisterCard(&Card{ID: "capitalism", Name: "Capitalism", Cost: 5, Types: cardTypes(CardTypeProject)})
 
 	// Cathedral ($3, Project) — "At the start of your turn, trash a card
@@ -655,15 +669,41 @@ func registerRenaissanceProjects() {
 
 	// Citadel ($8, Project) — "The first time you play an Action card
 	// during each of your turns, play it again afterwards."
-	// Deferred (remains): needs first-action-played tracking (no
-	// play-watch hook). Wave-3 watchers cover gain/trash/buy only; there
-	// is no after-Action-play project hook (CallReserve("after_action")
-	// reaches TavernMat cards, not Projects) and Player has no
-	// Actions-played-this-turn field, so this file cannot know which
-	// Action play was the owner's first this turn or replay it at the
-	// right moment. Needs a core PlayActionFromHand hook + per-turn
-	// counter. Not faked here.
-	RegisterCard(&Card{ID: "citadel", Name: "Citadel", Cost: 8, Types: cardTypes(CardTypeProject)})
+	// Phase-6B (Wave 6): WatchPlayEffect (project watcher). Engine
+	// noteActionPlayed (player.go) sets Player.FirstActionPlayedID
+	// BEFORE firing play watchers, and the played card is already in
+	// CardsInPlay, so the replay is a direct PlayAction re-invocation
+	// (no Action cost, no hand move). Guards: only the owner's own
+	// plays (other == owner) and only when playedID is the recorded
+	// first Action of the turn; the CardsInPlay occurrence check
+	// (at most one copy of playedID in play) keeps a second play of
+	// the SAME card later in the turn from replaying again, since
+	// FirstActionPlayedID stores an ID, not a play count. Documented
+	// WatchPlayEffect carries (owner, actor, opponent): the replay
+	// passes the real opponent, so replayed Attacks target correctly.
+	// Night/Capitalism/free plays do not fire
+	// WatchPlay (engine semantics), so they never trigger or consume
+	// the Citadel replay.
+	RegisterCard(&Card{ID: "citadel", Name: "Citadel", Cost: 8, Types: cardTypes(CardTypeProject), WatchPlayEffect: func(owner, actor, opponent *Player, kingdom *Kingdom, playedID string) {
+		if owner == nil || actor != owner || playedID == "" || playedID != owner.FirstActionPlayedID {
+			return
+		}
+		if !IsCard(playedID) {
+			return
+		}
+		copiesInPlay := 0
+		for _, id := range owner.CardsInPlay {
+			if id == playedID {
+				copiesInPlay++
+			}
+		}
+		if copiesInPlay > 1 {
+			return
+		}
+		if card := MustCard(playedID); card.PlayAction != nil {
+			card.PlayAction(owner, opponent, kingdom)
+		}
+	}})
 
 	// City Gate ($3, Project) — "At the start of your turn, +1 Card, then
 	// put a card from your hand onto your deck."
@@ -725,14 +765,11 @@ func registerRenaissanceProjects() {
 
 	// Fleet ($5, Project) — "After the game ends, there's an extra round
 	// of turns just for players with this."
-	// Deferred (remains): the extra round needs RunGame support in
-	// frozen core (game.go). RunGame's Wave-3 turn queue does support
-	// ExtraTurns, but that is an immediate extra turn for the current
-	// player — not a post-end-condition round taken in turn order by
-	// every Fleet owner before final scoring. Needs a RunGame
-	// end-condition change: when the normal end triggers, run one
-	// extra Turn per Fleet-owning player (in order), then score.
-	// Not faked here (no TurnStart/buy-time stand-in).
+	// Phase-6B (Wave 6): implemented in RunGame (game.go) — when the
+	// normal end condition triggers, fleetExtraTurns snapshots the
+	// Fleet owners (HasProject("fleet")) in turn order and each takes
+	// one extra Turn before final scoring. No card-code hook is
+	// needed (or registered) here; the registration stays $5/Project.
 	RegisterCard(&Card{ID: "fleet", Name: "Fleet", Cost: 5, Types: cardTypes(CardTypeProject)})
 
 	// Guildhall ($5, Project) — "When you gain a Treasure, +1 Coffers."

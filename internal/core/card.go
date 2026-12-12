@@ -178,10 +178,11 @@ type Card struct {
 	// plays), once Player.FirstActionPlayedID has been updated, for
 	// watchers in either player's zones — notably the owner's Projects
 	// zone (Citadel pattern; see observers.go). owner is the WATCHER,
-	// other is the player who played. Night plays and Capitalism
-	// buy-phase plays do not fire it. Guarded by Kingdom.hookDepth via
-	// the shared watch dispatch.
-	WatchPlayEffect func(owner, other *Player, kingdom *Kingdom, playedID string)
+	// actor is the player who played the action, opponent is the
+	// actor's opponent (nil on standalone paths). Night plays and
+	// Capitalism buy-phase plays do not fire it. Guarded by
+	// Kingdom.hookDepth via the shared watch dispatch.
+	WatchPlayEffect func(owner, actor, opponent *Player, kingdom *Kingdom, playedID string)
 }
 
 func (c *Card) HasType(t CardType) bool {

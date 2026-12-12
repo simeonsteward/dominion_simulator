@@ -39,7 +39,7 @@ func wave6SwapWatchDiscard(t *testing.T, cardID string, fn func(owner, other *Pl
 	t.Cleanup(func() { c.WatchDiscardEffect = orig })
 }
 
-func wave6SwapWatchPlay(t *testing.T, cardID string, fn func(owner, other *Player, kingdom *Kingdom, playedID string)) {
+func wave6SwapWatchPlay(t *testing.T, cardID string, fn func(owner, actor, opponent *Player, kingdom *Kingdom, playedID string)) {
 	t.Helper()
 	c := MustCard(cardID)
 	orig := c.WatchPlayEffect
@@ -348,7 +348,7 @@ func TestWave6WatchPlayAndFirstAction(t *testing.T) {
 	var firstAtFire []string
 	replays := 0
 	replayed := false
-	wave6SwapWatchPlay(t, "zz_test_project", func(owner, _ *Player, _ *Kingdom, playedID string) {
+	wave6SwapWatchPlay(t, "zz_test_project", func(owner, _, _ *Player, _ *Kingdom, playedID string) {
 		playedSeen = append(playedSeen, playedID)
 		firstAtFire = append(firstAtFire, owner.FirstActionPlayedID)
 		// Citadel-style: replay iff this play is the recorded first
@@ -401,7 +401,7 @@ func TestWave6WatchPlayShadow(t *testing.T) {
 		t.Skip("shadow/project fixtures unavailable")
 	}
 	var playedSeen []string
-	wave6SwapWatchPlay(t, "zz_test_project", func(_, _ *Player, _ *Kingdom, playedID string) {
+	wave6SwapWatchPlay(t, "zz_test_project", func(_, _, _ *Player, _ *Kingdom, playedID string) {
 		playedSeen = append(playedSeen, playedID)
 	})
 	_, o, k := newTestPlayers()
@@ -638,5 +638,65 @@ func TestWave6LandmarkTokens(t *testing.T) {
 	AddLandmarkToken(nilPlayer, "aqueduct", 3) // must not panic
 	if got := LandmarkTokenCount(nilPlayer, "aqueduct"); got != 0 {
 		t.Fatalf("nil player count=%d, want 0", got)
+	}
+}
+
+// OverpayCap sentinel (Wave-6B): -1 (the NewPlayer default) means
+// unlimited, >=0 caps the overpay with 0 meaning never overpay.
+// Exercised end-to-end via PurchasePhase buying Masterpiece (cost $3
+// in the registry; its OverpayEffect gains a Silver per $1 overpaid),
+// starting each case with $8: leftover after the base cost is $5.
+func TestWave6OverpayCapSentinelMasterpiece(t *testing.T) {
+	prio := &PlayerPriorities{Name: "p", BuyPriority: []CardCondition{{CardID: "masterpiece", Condition: always()}}}
+
+	buy := func(t *testing.T, capSet bool, cap int) (*Player, *Player) {
+		t.Helper()
+		_, o, k := newTestPlayers()
+		p := hookPlayer("buyer", prio)
+		if capSet {
+			p.OverpayCap = cap
+		}
+		p.Coins = 8
+		p.Buys = 1
+		p.PurchasePhase(o, k)
+		return p, o
+	}
+
+	// Default: NewPlayer sets OverpayCap=-1 (unlimited) — all $5
+	// leftover is overpaid, gaining 5 Silvers and leaving 0 coins.
+	_, o, k := newTestPlayers()
+	def := hookPlayer("default", prio)
+	if def.OverpayCap != -1 {
+		t.Fatalf("NewPlayer default OverpayCap=%d, want -1 (unlimited)", def.OverpayCap)
+	}
+	def.Coins, def.Buys = 8, 1
+	def.PurchasePhase(o, k)
+	if def.Cards["masterpiece"] != 1 {
+		t.Fatalf("default: masterpiece gained=%d, want 1 (cards=%v)", def.Cards["masterpiece"], def.Cards)
+	}
+	if def.Cards["silver"] != 5 {
+		t.Fatalf("default: silvers from overpay=%d, want 5 (all leftover)", def.Cards["silver"])
+	}
+	if def.Coins != 0 {
+		t.Fatalf("default: Coins=%d, want 0", def.Coins)
+	}
+
+	// Cap 0: never overpay — Masterpiece is bought, no Silvers are
+	// gained, and the $5 leftover coins remain.
+	zero, _ := buy(t, true, 0)
+	if zero.Cards["masterpiece"] != 1 || zero.Cards["silver"] != 0 {
+		t.Fatalf("cap 0: cards=%v, want 1 masterpiece and 0 silvers", zero.Cards)
+	}
+	if zero.Coins != 5 {
+		t.Fatalf("cap 0: Coins=%d, want 5 (8 - 3 cost - 0 overpay)", zero.Coins)
+	}
+
+	// Cap 2: overpay exactly 2 — 2 Silvers gained, $3 remain.
+	two, _ := buy(t, true, 2)
+	if two.Cards["masterpiece"] != 1 || two.Cards["silver"] != 2 {
+		t.Fatalf("cap 2: cards=%v, want 1 masterpiece and 2 silvers", two.Cards)
+	}
+	if two.Coins != 3 {
+		t.Fatalf("cap 2: Coins=%d, want 3 (8 - 3 cost - 2 overpay)", two.Coins)
 	}
 }
