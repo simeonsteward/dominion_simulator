@@ -889,13 +889,24 @@ var plunderTraitIDs = []string{
 // All 15 traits are registered as Trait-only $0 cards with no supply
 // pile and no KingdomPileIDs slot. Only Cheap carries a cost mod
 // (-1); only Cursed/Hasty/Nearby/Pious/Rich carry a TraitGainEffect;
-// TraitBuyEffect is nil on all 15 (no trait text is buy-triggered);
-// the other nine are documented deferrals with nil effect fields.
+// TraitBuyEffect is nil on all 15 (no trait text is buy-triggered).
+// Phase 7B (Wave-7 lanes): Fated=TraitShuffle, Fawning=WatchGain,
+// Friendly/Patient=TraitCleanupHand, Inspiring/Reckless=TraitPlay,
+// Reckless/Tireless=TraitPostDraw, Shy=TraitTurnStartHand, and
+// Patient+Hasty carry DurationEffect; Inherited is core setup
+// (game.go) with no fields. Every other lane stays nil per trait.
 func TestPlunderTraitsRegistered(t *testing.T) {
 	if len(plunderTraitIDs) != 15 {
 		t.Fatalf("expected 15 trait IDs, got %d", len(plunderTraitIDs))
 	}
 	withGain := map[string]bool{"cursed": true, "hasty": true, "nearby": true, "pious": true, "rich": true}
+	withShuffle := map[string]bool{"fated": true}
+	withWatchGain := map[string]bool{"fawning": true}
+	withCleanupHand := map[string]bool{"friendly": true, "patient": true}
+	withTurnStartHand := map[string]bool{"shy": true}
+	withPostDraw := map[string]bool{"reckless": true, "tireless": true}
+	withPlay := map[string]bool{"inspiring": true, "reckless": true}
+	withDuration := map[string]bool{"hasty": true, "patient": true}
 	for _, id := range plunderTraitIDs {
 		if !IsCard(id) {
 			t.Fatalf("trait %q not registered", id)
@@ -916,6 +927,27 @@ func TestPlunderTraitsRegistered(t *testing.T) {
 		}
 		if card.TraitBuyEffect != nil {
 			t.Fatalf("trait %q: TraitBuyEffect must be nil (no buy-triggered trait)", id)
+		}
+		if (card.TraitShuffleEffect != nil) != withShuffle[id] {
+			t.Fatalf("trait %q: TraitShuffleEffect set=%v, want %v", id, card.TraitShuffleEffect != nil, withShuffle[id])
+		}
+		if (card.WatchGainEffect != nil) != withWatchGain[id] {
+			t.Fatalf("trait %q: WatchGainEffect set=%v, want %v", id, card.WatchGainEffect != nil, withWatchGain[id])
+		}
+		if (card.TraitCleanupHandEffect != nil) != withCleanupHand[id] {
+			t.Fatalf("trait %q: TraitCleanupHandEffect set=%v, want %v", id, card.TraitCleanupHandEffect != nil, withCleanupHand[id])
+		}
+		if (card.TraitTurnStartHandEffect != nil) != withTurnStartHand[id] {
+			t.Fatalf("trait %q: TraitTurnStartHandEffect set=%v, want %v", id, card.TraitTurnStartHandEffect != nil, withTurnStartHand[id])
+		}
+		if (card.TraitPostDrawEffect != nil) != withPostDraw[id] {
+			t.Fatalf("trait %q: TraitPostDrawEffect set=%v, want %v", id, card.TraitPostDrawEffect != nil, withPostDraw[id])
+		}
+		if (card.TraitPlayEffect != nil) != withPlay[id] {
+			t.Fatalf("trait %q: TraitPlayEffect set=%v, want %v", id, card.TraitPlayEffect != nil, withPlay[id])
+		}
+		if (card.DurationEffect != nil) != withDuration[id] {
+			t.Fatalf("trait %q: DurationEffect set=%v, want %v", id, card.DurationEffect != nil, withDuration[id])
 		}
 	}
 	// No supply piles (Kingdom.Initialize skips Trait cards)...
@@ -1064,6 +1096,241 @@ func TestPlunderTraitHastySetAsidePlaysNextTurn(t *testing.T) {
 	MustCard("hasty").DurationEffect(p, o, k)
 	if totalInHand(p) != 3 || countInPlay(p, "smithy") != 1 {
 		t.Fatalf("expected second hasty DurationEffect no-op: hand=%v inPlay=%v", p.Hand, p.CardsInPlay)
+	}
+}
+
+// Fated (TraitShuffleEffect): a shuffle with Fated copies in the
+// merged deck puts one copy on top of the shuffled deck (the
+// Wave-7 shuffle step fires once per distinct traited pile).
+func TestPlunderTraitFatedShuffleMovesToTop(t *testing.T) {
+	p, _, k := newTestPlayers()
+	k.Traits["smithy"] = "fated"
+	p.lastKingdom = k
+	p.Deck = []string{"copper", "estate"}
+	p.Discard = []string{"smithy", "copper", "smithy", "duchy"}
+	p.shuffle()
+	if len(p.Deck) != 6 || len(p.Deck) == 0 || p.Deck[0] != "smithy" || countID(p.Deck, "smithy") != 2 {
+		t.Fatalf("expected one smithy on top after shuffle, deck=%v", p.Deck)
+	}
+}
+
+// Fawning (WatchGainEffect via the trait watcher zone): gaining a
+// Province gains a copy of the Fawning-traited pile (mandatory);
+// other gains do not.
+func TestPlunderTraitFawningGainsOnProvince(t *testing.T) {
+	p, _, k := newTestPlayers()
+	k.Traits["smithy"] = "fawning"
+	if !p.Gain(k, "silver", 1) {
+		t.Fatal("expected silver gain to succeed")
+	}
+	if p.Cards["smithy"] != 0 {
+		t.Fatalf("non-Province gain must not trigger fawning, cards=%v", p.Cards)
+	}
+	if !p.Gain(k, "province", 1) {
+		t.Fatal("expected province gain to succeed")
+	}
+	if p.Cards["province"] != 1 || p.Cards["smithy"] != 1 {
+		t.Fatalf("expected province + fawning smithy, cards=%v", p.Cards)
+	}
+	if !p.Gain(k, "province", 1) {
+		t.Fatal("expected second province gain to succeed")
+	}
+	if p.Cards["smithy"] != 2 {
+		t.Fatalf("expected second fawning smithy, cards=%v", p.Cards)
+	}
+}
+
+// Friendly (TraitCleanupHandEffect): at cleanup, one hand copy is
+// discarded and a Friendly copy gained — once per turn even with
+// two copies in hand (LandmarkTokens marker), and the gain does
+// not pollute the next turn's GainedThisTurn.
+func TestPlunderTraitFriendlyOncePerTurnCleanup(t *testing.T) {
+	p, o, k := newTestPlayers()
+	k.Traits["smithy"] = "friendly"
+	p.TurnNumber = 3
+	p.Hand = map[string]int{"smithy": 2, "copper": 1}
+	p.Cards = map[string]int{"smithy": 2, "copper": 1}
+	p.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper"}
+	smithyPileBefore := k.Supply["smithy"].Count
+	p.cleanup(o, k)
+	if LandmarkTokenCount(p, "friendly:3") != 1 {
+		t.Fatalf("expected friendly:3 turn marker set once, tokens=%v", p.LandmarkTokens)
+	}
+	// 2 hand smithies + 1 gained smithy all end in discard; the
+	// hand is the 5 drawn coppers.
+	if countID(p.Discard, "smithy") != 3 || countID(p.Discard, "copper") != 1 {
+		t.Fatalf("expected 3 smithy + 1 copper in discard, discard=%v", p.Discard)
+	}
+	if p.Cards["smithy"] != 3 || k.Supply["smithy"].Count != smithyPileBefore-1 {
+		t.Fatalf("expected one smithy gained (cards=%d supply=%d)", p.Cards["smithy"], k.Supply["smithy"].Count)
+	}
+	if totalInHand(p) != 5 || p.Hand["smithy"] != 0 {
+		t.Fatalf("expected drawn 5-card hand, hand=%v", p.Hand)
+	}
+	if len(p.GainedThisTurn) != 0 {
+		t.Fatalf("friendly gain must not pollute next turn tracking, gained=%v", p.GainedThisTurn)
+	}
+}
+
+// Patient (TraitCleanupHandEffect + DurationEffect): the traited
+// hand copy is set aside at cleanup (surviving the hand discard
+// with a "patient" mat token) and played free at the next turn
+// start by the trait card's DurationEffect.
+func TestPlunderTraitPatientSetAsidePlaysNextTurn(t *testing.T) {
+	p, o, k := newTestPlayers()
+	k.Traits["smithy"] = "patient"
+	p.Hand = map[string]int{"smithy": 1, "copper": 1}
+	p.Cards = map[string]int{"smithy": 1, "copper": 1}
+	p.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper"}
+	p.cleanup(o, k)
+	if len(p.SetAside) != 1 || p.SetAside[0] != "smithy" {
+		t.Fatalf("expected smithy set aside at cleanup, setAside=%v discard=%v", p.SetAside, p.Discard)
+	}
+	if len(p.DurationMat) != 1 || p.DurationMat[0] != "patient" {
+		t.Fatalf("expected one patient token, mat=%v", p.DurationMat)
+	}
+	if countID(p.Discard, "smithy") != 0 || totalInHand(p) != 5 {
+		t.Fatalf("expected smithy survived cleanup discard, discard=%v hand=%v", p.Discard, p.Hand)
+	}
+	MustCard("patient").DurationEffect(p, o, k)
+	if len(p.SetAside) != 0 || len(p.DurationMat) != 0 {
+		t.Fatalf("expected set-aside and token consumed, setAside=%v mat=%v", p.SetAside, p.DurationMat)
+	}
+	// Cleanup leaves Actions=1 for the next turn; the free
+	// Patient play consumes none (Smithy grants none either).
+	if countInPlay(p, "smithy") != 1 || totalInHand(p) != 8 || p.Actions != 1 {
+		t.Fatalf("expected smithy played free (+3 Cards, no Action): inPlay=%v hand=%v actions=%d", p.CardsInPlay, p.Hand, p.Actions)
+	}
+	// A second firing (later snapshot entry) is a no-op.
+	MustCard("patient").DurationEffect(p, o, k)
+	if totalInHand(p) != 8 || countInPlay(p, "smithy") != 1 {
+		t.Fatalf("expected second patient DurationEffect no-op: hand=%v inPlay=%v", p.Hand, p.CardsInPlay)
+	}
+}
+
+// Inspiring (TraitPlayEffect): after the traited card resolves, a
+// hand Action with no copy in play is played free; a same-name
+// copy in hand is NOT eligible (the played copy is in play).
+func TestPlunderTraitInspiringFreePlay(t *testing.T) {
+	p, o, k := newTestPlayers()
+	k.Traits["smithy"] = "inspiring"
+	p.Hand = map[string]int{"smithy": 1, "village": 1}
+	p.Cards = map[string]int{"smithy": 1, "village": 1}
+	p.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper"}
+	p.Actions = 1
+	if !p.PlayActionFromHand("smithy", o, k) {
+		t.Fatal("expected smithy play to succeed")
+	}
+	if countInPlay(p, "smithy") != 1 || countInPlay(p, "village") != 1 {
+		t.Fatalf("expected inspiring village played free, inPlay=%v", p.CardsInPlay)
+	}
+	if p.Hand["village"] != 0 || p.Hand["smithy"] != 0 || totalInHand(p) != 4 {
+		t.Fatalf("expected village out of hand and draws landed, hand=%v", p.Hand)
+	}
+	if p.Actions != 2 {
+		t.Fatalf("expected free village (+2 Actions, none consumed), actions=%d", p.Actions)
+	}
+
+	// Same-name exclusion: the remaining smithy copy stays in hand.
+	p2, o2, k2 := newTestPlayers()
+	k2.Traits["smithy"] = "inspiring"
+	p2.Hand = map[string]int{"smithy": 2}
+	p2.Cards = map[string]int{"smithy": 2}
+	p2.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper"}
+	p2.Actions = 1
+	if !p2.PlayActionFromHand("smithy", o2, k2) {
+		t.Fatal("expected smithy play to succeed")
+	}
+	if p2.Hand["smithy"] != 1 || countInPlay(p2, "smithy") != 1 || totalInHand(p2) != 4 {
+		t.Fatalf("expected same-name copy kept in hand: hand=%v inPlay=%v", p2.Hand, p2.CardsInPlay)
+	}
+}
+
+// Reckless (TraitPlayEffect + TraitPostDrawEffect): the played
+// card's instructions resolve twice (still one card played), and
+// the copy discarded from play at cleanup returns to its pile
+// (ownership lost, supply count restored).
+func TestPlunderTraitRecklessReplaysAndReturns(t *testing.T) {
+	p, o, k := newTestPlayers()
+	k.Traits["smithy"] = "reckless"
+	p.Hand = map[string]int{"smithy": 1}
+	p.Cards = map[string]int{"smithy": 1}
+	p.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper"}
+	p.Actions = 1
+	if !p.PlayActionFromHand("smithy", o, k) {
+		t.Fatal("expected smithy play to succeed")
+	}
+	if totalInHand(p) != 6 || countInPlay(p, "smithy") != 1 || p.Actions != 0 {
+		t.Fatalf("expected smithy instructions twice (6 cards, 1 played): hand=%v inPlay=%v actions=%d", p.Hand, p.CardsInPlay, p.Actions)
+	}
+
+	p2, o2, k2 := newTestPlayers()
+	k2.Traits["smithy"] = "reckless"
+	p2.Cards = map[string]int{"smithy": 1, "copper": 1}
+	p2.CardsInPlay = []string{"smithy", "copper"}
+	p2.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper"}
+	pileBefore := k2.Supply["smithy"].Count
+	p2.cleanup(o2, k2)
+	if countID(p2.Discard, "smithy") != 0 || countID(p2.Discard, "copper") != 1 {
+		t.Fatalf("expected smithy returned not discarded, discard=%v", p2.Discard)
+	}
+	if p2.Cards["smithy"] != 0 || k2.Supply["smithy"].Count != pileBefore+1 {
+		t.Fatalf("expected smithy back in pile: cards=%d supply=%d (before %d)", p2.Cards["smithy"], k2.Supply["smithy"].Count, pileBefore)
+	}
+	if totalInHand(p2) != 5 || p2.Hand["smithy"] != 0 {
+		t.Fatalf("expected drawn 5-card hand without smithy, hand=%v", p2.Hand)
+	}
+}
+
+// Shy (TraitTurnStartHandEffect): discarding one Shy hand copy
+// draws 2 — once per turn (LandmarkTokens marker), again next turn.
+func TestPlunderTraitShyOncePerTurn(t *testing.T) {
+	p, o, k := newTestPlayers()
+	k.Traits["smithy"] = "shy"
+	p.TurnNumber = 1
+	p.Hand = map[string]int{"smithy": 2}
+	p.Cards = map[string]int{"smithy": 2}
+	p.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper"}
+	fn := MustCard("shy").TraitTurnStartHandEffect
+	if fn == nil {
+		t.Fatal("shy must carry TraitTurnStartHandEffect")
+	}
+	fn(p, o, k, "smithy")
+	if p.Hand["smithy"] != 1 || totalInHand(p) != 3 || countID(p.Discard, "smithy") != 1 {
+		t.Fatalf("expected one shy discard + draw 2: hand=%v discard=%v", p.Hand, p.Discard)
+	}
+	if LandmarkTokenCount(p, "shy:1") != 1 {
+		t.Fatalf("expected shy:1 marker set, tokens=%v", p.LandmarkTokens)
+	}
+	fn(p, o, k, "smithy") // same turn: marker blocks
+	if p.Hand["smithy"] != 1 || totalInHand(p) != 3 || countID(p.Discard, "smithy") != 1 {
+		t.Fatalf("expected shy once per turn: hand=%v discard=%v", p.Hand, p.Discard)
+	}
+	p.TurnNumber = 2
+	fn(p, o, k, "smithy") // next turn: fires again
+	if p.Hand["smithy"] != 0 || totalInHand(p) != 4 || countID(p.Discard, "smithy") != 2 {
+		t.Fatalf("expected shy fires again next turn: hand=%v discard=%v", p.Hand, p.Discard)
+	}
+}
+
+// Tireless (TraitPostDrawEffect): a Tireless copy discarded from
+// play is put on top of the deck AFTER the cleanup draw (the new
+// hand is already drawn; the card is not in it).
+func TestPlunderTraitTirelessTopdecksAfterDraw(t *testing.T) {
+	p, o, k := newTestPlayers()
+	k.Traits["smithy"] = "tireless"
+	p.Cards = map[string]int{"smithy": 1, "copper": 1}
+	p.CardsInPlay = []string{"smithy", "copper"}
+	p.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper"}
+	p.cleanup(o, k)
+	if len(p.Deck) == 0 || p.Deck[0] != "smithy" {
+		t.Fatalf("expected tireless smithy on deck top after draw, deck=%v", p.Deck)
+	}
+	if totalInHand(p) != 5 || p.Hand["smithy"] != 0 {
+		t.Fatalf("expected drawn hand without smithy, hand=%v", p.Hand)
+	}
+	if countID(p.Discard, "smithy") != 0 || countID(p.Discard, "copper") != 1 || p.Cards["smithy"] != 1 {
+		t.Fatalf("expected smithy topdecked (owned), copper discarded: discard=%v cards=%v", p.Discard, p.Cards)
 	}
 }
 
