@@ -296,3 +296,117 @@ Vineyard sanitization path; deck-order/hand fairness; and `WinProb`
 monotonicity, bounds, symmetry, and saturation.
 
 Run: `gofmt -l internal/eval`, `go vet ./...`, `go test ./...`.
+
+## Calibration results (self-play logistic fit)
+
+Implemented in `internal/eval/calibrate.go` (`GenerateCalibrationDataset`,
+`RunCalibration`); reproduce (env-gated, skipped by default) with:
+
+```
+EVAL_CALIBRATE_FULL=1 go test ./internal/eval/ -run TestCalibrationFullRunEnvGated -v
+```
+
+**Dataset (official run).** 200 games, seeds 0..199 (`seed = baseSeed + i`),
+`chapel_money` vs `big_money_ultimate` buy lists with all other
+`cmd/engine` default priority lists (`SpendFavors=false`). Seat/first-player
+cycle with period 4 (game `i`: seats swap on odd `i`, p1 first on
+`i%4 ∈ {0,1}`) so neither strategy is confounded with seat or going first.
+Each `turn_start` snapshot is paired with the opponent's most recent prior
+snapshot (`game_start` seeds the pairing); synthetic players/kingdom are
+rebuilt from snapshots (`Cards` + numeric fields + `Landscapes`/`Traits`,
+now carried by `TurnSnapshot`). Official-run outcomes from p1's perspective:
+91 wins / 12 ties / 97 losses; 7,005 original rows, 14,010 rows after
+antisymmetric augmentation (each swapped twin recomputed via
+`Extract(o, p, k)`, label `1-y`). Splits by game-seed hash
+(splitmix64, 70/15/15, assigned before augmentation): train 144 games /
+10,186 rows, val 23 games / 1,658 rows, test 33 games / 2,166 rows.
+
+**Method.** Regression basis is the 11 `Evaluate` terms above (density
+diffs already multiplied by `avgSize`; `EmptyPiles` excluded). Scale-only
+standardization: divide each basis feature by its train RMS scale, no
+centering (oddness preserved; on the augmented train set means are ~0 so
+RMS = std). No-intercept logistic regression by full-batch gradient
+descent, 500 iterations, lr 0.5, zero init, objective mean log-loss +
+`(λ/(2n))‖w‖²` with λ=1.0 (sum-form L2). Baseline: the hand weights with a
+single Platt scale `a` fitted on train (`prob = logistic(a·eval)`,
+Newton; official run `a = 0.17554132966345354`, effective scale 5.697).
+
+**Metrics (official run; heuristic = hand weights + train Platt scale).**
+
+| Split | Heuristic log-loss | Fitted log-loss | Heuristic Brier | Fitted Brier | Heuristic acc@0.5 | Fitted acc@0.5 |
+|---|---:|---:|---:|---:|---:|---:|
+| train | 0.626821 | 0.614684 | 0.204927 | 0.199306 | 0.6365 | 0.6464 |
+| val | 0.633442 | **0.629449** | 0.211259 | 0.209772 | 0.6068 | 0.6273 |
+| test | 0.612213 | **0.579137** | 0.201814 | 0.188090 | 0.6611 | 0.6879 |
+
+Fitted beats the heuristic on val log-loss (0.629449 < 0.633442), so per the
+plan the fitted weights were adopted (below) and `WinProbScale` set to 1.0:
+the fitted logit is exactly the new `Evaluate` value, and `WinProb` applies
+`logistic(eval/WinProbScale)`. Note: re-running the env-gated calibration
+after adoption baselines against the then-current (fitted) constants, not
+the original hand weights tabulated here.
+
+**Weights before → after** (raw fitted coefficients, logit units).
+
+| Constant | Hand (before) | Fitted (adopted) | Train RMS scale |
+|---|---:|---:|---:|
+| `weightScore` | 1.0 | 0.1454064432750321 | 4.9037 |
+| `weightDeckCoin` | 0.35 | 0.10508911034781826 | 3.3308 |
+| `weightDeckSize` | −0.10 | −0.04395356765765324 | 1.5843 |
+| `weightActionCard` | 1.5 | 0.5781912931904837 | 0.3585 |
+| `weightTerminalCard` | −1.0 | −0.5187964703708506 | 0.3441 |
+| `weightAvgCardCost` | 0.30 | 1.1521742553377838 | 0.2554 |
+| `weightCoinsNow` | 0.50 | **−5.137455721599944** | 0.0140 |
+| `weightResources` | 0.50 | 0.14856980737703365 | 0.4721 |
+| `weightProvince` | 0.50 | 0.19463158090761143 | 0.9459 |
+| `weightTurn` | −0.70 | −0.16687019740907683 | 0.7122 |
+| `weightDistinctNames` | 0.10 | −0.15131502788614598 | 0.6554 |
+| `WinProbScale` | 6.0 | 1.0 | — |
+
+Exact-value expectations in `eval_test.go` that pinned the hand weights were
+updated to the calibrated values (the plan above anticipates test updates
+when fitted weights legitimately move/flip priors, e.g.
+`DistinctNamesDiff`).
+
+**Caveats.**
+
+- **Engine nondeterminism across runs.** Repeating the identical 200-game
+  command gave slightly different datasets/outcomes each time (e.g. val
+  log-loss fitted-vs-heuristic margins of −0.0055, +0.0018, −0.0071,
+  −0.0023, −0.0040 across five runs; fitted won val in 4/5 and won test by
+  ~0.03 in every run). The varying quantities are `RunGameWithLog` results
+  themselves (games complete before any reconstruction), so some card
+  effects are map-iteration-order sensitive despite the seed. Treat the
+  official numbers as one realization; the val margin is within repeat-run
+  noise, the test margin is not. The tiny-seed determinism test
+  (seeds 0..5) is stable.
+- **`CoinsNowDiff` is essentially unidentified at `turn_start`.** It was
+  nonzero in exactly one original/swapped pair (seed 104) in a diagnostic
+  200-game run; RMS scale 0.014 inflates its folded raw weight to −5.14.
+  Within the turn_start distribution this barely matters (the feature is
+  almost always 0), but mid-turn callers must beware: the phase-sensitivity
+  warning above applies doubly to the fitted value. A future refit should
+  consider excluding, clamping, or more strongly regularizing this feature.
+- **λ convention sensitivity.** The shipped convention is documented in
+  `calibrate.go` (mean loss + `(λ/(2n))‖w‖²`, λ=1). A sensitivity run with
+  the mean-form penalty (mean loss + `(λ/2)‖w‖²`, λ=1) shrinks coefficients
+  heavily and loses on val (0.6459 vs 0.6355); the adoption decision is
+  therefore convention-dependent at this λ.
+- **Queued-pile blindness.** Snapshots carry no `Supply` entries for queued
+  piles and the synthetic kingdom does not reconstruct `OrderedQueues`, so
+  `PileCountFor`-style reads for queued cards read 0 in calibration
+  features. Affects `ScoreDiff` reconstruction only where `Points` /
+  `LandmarkScore` hooks read supply/queue state.
+- **Landmark VP reconstruction is partial.** Landscapes/traits are now
+  snapshotted, but other hook inputs (trash, pile counters, projects,
+  miserable state, hand/deck identities, transient in-play state) are not
+  in `TurnSnapshot` and read as zero in synthetic players; opponent halves
+  are also stale by up to one round (pairing lag, per
+  `docs/game-logging.md`).
+- **Only two strategies.** Both seats always play the same two default
+  buy lists; fitted weights may not transfer to other strategies/search
+  distributions. Refit as strategies improve (co-adaptation loop above).
+- **No larger-sample check.** A supplementary 1,000-game run timed out
+  (601s test timeout) stuck in a core alchemy card effect at seed 918
+  (`cards_alchemy.go` play path), unrelated to calibration code; the
+  200-game evidence above is what exists.

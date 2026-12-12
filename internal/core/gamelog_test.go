@@ -46,6 +46,8 @@ func cloneTurnSnapshots(in []TurnSnapshot) []TurnSnapshot {
 		out[i].Supply = cloneIntMap(snap.Supply)
 		out[i].QueueFronts = cloneStringMap(snap.QueueFronts)
 		out[i].QueueLens = cloneIntMap(snap.QueueLens)
+		out[i].Landscapes = append([]string{}, snap.Landscapes...)
+		out[i].Traits = cloneStringMap(snap.Traits)
 	}
 	return out
 }
@@ -121,8 +123,8 @@ func TestRunGameWithLogSnapshotCountAndOrder(t *testing.T) {
 					seed, i+2, snap.PlayerIndex, snap.TurnNumber, next[snap.PlayerIndex])
 			}
 			next[snap.PlayerIndex]++
-			if snap.Cards == nil || snap.Supply == nil || snap.QueueFronts == nil || snap.QueueLens == nil {
-				t.Fatalf("seed %d: snapshot[%d] has a nil map (Cards/Supply/QueueFronts/QueueLens must be non-nil)", seed, i+2)
+			if snap.Cards == nil || snap.Supply == nil || snap.QueueFronts == nil || snap.QueueLens == nil || snap.Landscapes == nil || snap.Traits == nil {
+				t.Fatalf("seed %d: snapshot[%d] has a nil map/slice (Cards/Supply/QueueFronts/QueueLens/Landscapes/Traits must be non-nil)", seed, i+2)
 			}
 			if snap.Supply["province"] <= 0 && snap.TurnNumber == 1 {
 				// Province pile exists from setup; on turn 1 it cannot
@@ -165,6 +167,8 @@ func TestRunGameWithLogDeepCopyIndependence(t *testing.T) {
 		log1[i].Supply["province"] = 999
 		log1[i].QueueFronts["__snapshot_mutation__"] = "province"
 		log1[i].QueueLens["__snapshot_mutation__"] = 999
+		log1[i].Landscapes = append(log1[i].Landscapes, "__snapshot_mutation__")
+		log1[i].Traits["__snapshot_mutation__"] = "province"
 	}
 	if reflect.DeepEqual(log1, expected) {
 		t.Fatal("mutation had no effect on the captured log; test is not exercising the copies")

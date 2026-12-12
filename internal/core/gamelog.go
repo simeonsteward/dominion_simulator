@@ -32,6 +32,8 @@ type TurnSnapshot struct {
 	Supply      map[string]int    // copy of pile counts (Supply entries)
 	QueueFronts map[string]string // ordered group -> front card (empty groups omitted)
 	QueueLens   map[string]int    // group -> remaining length (0 for exhausted groups)
+	Landscapes  []string          // copy of kingdom.Landscapes (nil kingdom -> empty non-nil)
+	Traits      map[string]string // copy of kingdom.Traits (pile -> trait; nil kingdom -> empty non-nil)
 }
 
 // SnapshotFunc receives each emitted TurnSnapshot synchronously, in
@@ -52,6 +54,8 @@ func makeTurnSnapshot(p *Player, k *Kingdom, phase string) TurnSnapshot {
 		Supply:      map[string]int{},
 		QueueFronts: map[string]string{},
 		QueueLens:   map[string]int{},
+		Landscapes:  []string{},
+		Traits:      map[string]string{},
 	}
 	if p == nil {
 		return snap
@@ -86,6 +90,10 @@ func makeTurnSnapshot(p *Player, k *Kingdom, phase string) TurnSnapshot {
 		if len(queue) > 0 {
 			snap.QueueFronts[group] = queue[0]
 		}
+	}
+	snap.Landscapes = append(snap.Landscapes, k.Landscapes...)
+	for pileID, traitID := range k.Traits {
+		snap.Traits[pileID] = traitID
 	}
 	return snap
 }
