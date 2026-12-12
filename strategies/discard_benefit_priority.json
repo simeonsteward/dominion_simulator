@@ -1,9 +1,62 @@
 [
-  { "card": "curse", "condition": "True" },
-  { "card": "estate", "condition": "True" },
-  { "card": "duchy", "condition": "True" },
-  { "card": "province", "condition": "True" },
-  { "card": "copper", "condition": "True" },
-  { "card": "hamlet", "condition": "True" },
-  { "card": "village", "condition": "True" }
+  {
+    "card": "curse",
+    "condition": "True"
+  },
+  {
+    "card": "estate",
+    "condition": "True"
+  },
+  {
+    "card": "tunnel",
+    "condition": "True"
+  },
+  {
+    "card": "hovel",
+    "condition": "True"
+  },
+  {
+    "card": "necropolis",
+    "condition": "True"
+  },
+  {
+    "card": "overgrown_estate",
+    "condition": "True"
+  },
+  {
+    "card": "abandoned_mine",
+    "condition": "True"
+  },
+  {
+    "card": "ruined_library",
+    "condition": "True"
+  },
+  {
+    "card": "ruined_market",
+    "condition": "True"
+  },
+  {
+    "card": "ruined_village",
+    "condition": "True"
+  },
+  {
+    "card": "survivors",
+    "condition": "True"
+  },
+  {
+    "card": "copper",
+    "condition": "True"
+  },
+  {
+    "card": "beggar",
+    "condition": "True"
+  },
+  {
+    "card": "duchy",
+    "condition": "True"
+  },
+  {
+    "card": "province",
+    "condition": "True"
+  }
 ]

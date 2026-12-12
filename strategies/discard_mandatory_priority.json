@@ -1,9 +1,34 @@
 [
-  { "card": "curse", "condition": "True" },
-  { "card": "estate", "condition": "True" },
-  { "card": "duchy", "condition": "True" },
-  { "card": "province", "condition": "True" },
-  { "card": "copper", "condition": "True" },
-  { "card": "silver", "condition": "True" },
-  { "card": "gold", "condition": "True" }
+  {
+    "card": "curse",
+    "condition": "True"
+  },
+  {
+    "card": "estate",
+    "condition": "True"
+  },
+  {
+    "card": "tunnel",
+    "condition": "True"
+  },
+  {
+    "card": "duchy",
+    "condition": "True"
+  },
+  {
+    "card": "province",
+    "condition": "True"
+  },
+  {
+    "card": "copper",
+    "condition": "True"
+  },
+  {
+    "card": "silver",
+    "condition": "True"
+  },
+  {
+    "card": "gold",
+    "condition": "True"
+  }
 ]
