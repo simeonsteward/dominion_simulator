@@ -1,0 +1,5 @@
+[
+  { "card": "curse", "condition": "True" },
+  { "card": "estate", "condition": "True" },
+  { "card": "copper", "condition": "True" }
+]

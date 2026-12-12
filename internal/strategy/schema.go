@@ -15,6 +15,25 @@ type NameCondition struct {
 	Condition ConditionType `json:"condition"`
 }
 
+// ModeNameCondition is the JSON form of a core.ModeChoice entry (Wave 5
+// choice policy): "card" is normalized like NameCondition.Card, "mode" is
+// preserved verbatim, and a missing "condition" field means True.
+type ModeNameCondition struct {
+	Card      string        `json:"card"`
+	Mode      string        `json:"mode"`
+	Condition ConditionType `json:"condition"`
+}
+
+// AmountNameCondition is the JSON form of a core.AmountChoice entry
+// (Wave 5 choice policy): "card" is normalized like NameCondition.Card,
+// "amount" is preserved verbatim, and a missing "condition" field means
+// True.
+type AmountNameCondition struct {
+	Card      string        `json:"card"`
+	Amount    int           `json:"amount"`
+	Condition ConditionType `json:"condition"`
+}
+
 type ConditionType map[string]json.RawMessage
 type ConditionValue map[string]json.RawMessage
 
@@ -35,6 +54,27 @@ func parseConditionType(raw json.RawMessage) (ConditionType, error) {
 		return nil, err
 	}
 	return ConditionType(asObj), nil
+}
+
+// parseConditionTypeOrTrue is parseConditionType with a missing condition
+// (absent field or JSON null) treated as True, mirroring the unit-variant
+// handling in parseConditionType. Used by the mode/amount loaders.
+func parseConditionTypeOrTrue(raw json.RawMessage) (ConditionType, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ConditionType{"True": json.RawMessage(`{}`)}, nil
+	}
+	return parseConditionType(raw)
+}
+
+// compileConditionOrTrue compiles ct, treating an empty ConditionType
+// (e.g. a hand-built ModeNameCondition/AmountNameCondition with no
+// Condition set) as True.
+func compileConditionOrTrue(ct ConditionType) (core.CompiledCondition, error) {
+	if len(ct) == 0 {
+		return CompileCondition(ConditionType{"True": json.RawMessage(`{}`)})
+	}
+	return CompileCondition(ct)
 }
 
 func parseConditionValue(raw json.RawMessage) (ConditionValue, error) {
@@ -107,10 +147,260 @@ func valueFunc(v ConditionValue) (func(*core.Player, *core.Player, *core.Kingdom
 		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int { return p.VP() }, nil
 	}
 	if _, ok := v["CountOpponentVp"]; ok {
-		return func(_ *core.Player, o *core.Player, _ *core.Kingdom) int { return o.VP() }, nil
+		return func(_ *core.Player, o *core.Player, _ *core.Kingdom) int {
+			if o == nil {
+				return 0
+			}
+			return o.VP()
+		}, nil
 	}
 	if _, ok := v["CountCoin"]; ok {
 		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int { return p.TotalCoinInDeck() }, nil
+	}
+	if _, ok := v["CountPotions"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return p.Potions
+		}, nil
+	}
+	if _, ok := v["CountDebt"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return p.Debt
+		}, nil
+	}
+	if _, ok := v["CountCoffers"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return p.Coffers
+		}, nil
+	}
+	if _, ok := v["CountVillagers"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return p.Villagers
+		}, nil
+	}
+	if _, ok := v["CountFavors"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return p.Favors
+		}, nil
+	}
+	if _, ok := v["CountExile"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return len(p.Exile)
+		}, nil
+	}
+	if _, ok := v["CountTavern"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return len(p.TavernMat)
+		}, nil
+	}
+	if _, ok := v["CountGainedThisTurn"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return len(p.GainedThisTurn)
+		}, nil
+	}
+	if _, ok := v["CountBoughtThisTurn"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return len(p.BoughtThisTurn)
+		}, nil
+	}
+	if _, ok := v["CountCardsInPlay"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return len(p.CardsInPlay)
+		}, nil
+	}
+	if raw, ok := v["CountCardInPlay"]; ok {
+		var cardID string
+		if err := json.Unmarshal(raw, &cardID); err != nil {
+			return nil, err
+		}
+		cardID = normalizeCardID(cardID)
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			n := 0
+			for _, id := range p.CardsInPlay {
+				if id == cardID {
+					n++
+				}
+			}
+			return n
+		}, nil
+	}
+	if _, ok := v["CountDistinctInPlay"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			seen := make(map[string]struct{}, len(p.CardsInPlay))
+			for _, id := range p.CardsInPlay {
+				seen[id] = struct{}{}
+			}
+			return len(seen)
+		}, nil
+	}
+	if _, ok := v["CountHand"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			t := 0
+			for _, qty := range p.Hand {
+				t += qty
+			}
+			return t
+		}, nil
+	}
+	if _, ok := v["CountActions"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return p.Actions
+		}, nil
+	}
+	if _, ok := v["CountBuysNow"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return p.Buys
+		}, nil
+	}
+	if _, ok := v["CountCoinsNow"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return p.Coins
+		}, nil
+	}
+	if _, ok := v["CountTurnNumber"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			return p.TurnNumber
+		}, nil
+	}
+	if _, ok := v["CountEmptyPiles"]; ok {
+		return func(_ *core.Player, _ *core.Player, k *core.Kingdom) int {
+			if k == nil {
+				return 0
+			}
+			n := 0
+			for _, pile := range k.Supply {
+				if pile != nil && pile.Count <= 0 {
+					n++
+				}
+			}
+			return n
+		}, nil
+	}
+	if _, ok := v["CountOpponentHand"]; ok {
+		return func(_ *core.Player, o *core.Player, _ *core.Kingdom) int {
+			if o == nil {
+				return 0
+			}
+			t := 0
+			for _, qty := range o.Hand {
+				t += qty
+			}
+			return t
+		}, nil
+	}
+	if _, ok := v["JourneyFaceUp"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p != nil && p.JourneyFaceUp {
+				return 1
+			}
+			return 0
+		}, nil
+	}
+	if _, ok := v["CountDistinctNamesInDeck"]; ok {
+		return func(p *core.Player, _ *core.Player, _ *core.Kingdom) int {
+			if p == nil {
+				return 0
+			}
+			n := 0
+			for _, qty := range p.Cards {
+				if qty > 0 {
+					n++
+				}
+			}
+			return n
+		}, nil
+	}
+	if _, ok := v["CountDistinctTreasuresInTrash"]; ok {
+		return func(_ *core.Player, _ *core.Player, k *core.Kingdom) int {
+			if k == nil {
+				return 0
+			}
+			n := 0
+			for cardID, qty := range k.Trash {
+				if qty > 0 && core.IsCard(cardID) && core.MustCard(cardID).HasType(core.CardTypeTreasure) {
+					n++
+				}
+			}
+			return n
+		}, nil
+	}
+	if _, ok := v["CountCardsInTrash"]; ok {
+		return func(_ *core.Player, _ *core.Player, k *core.Kingdom) int {
+			if k == nil {
+				return 0
+			}
+			t := 0
+			for _, qty := range k.Trash {
+				if qty > 0 {
+					t += qty
+				}
+			}
+			return t
+		}, nil
+	}
+	if _, ok := v["CountDistinctInTrash"]; ok {
+		return func(_ *core.Player, _ *core.Player, k *core.Kingdom) int {
+			if k == nil {
+				return 0
+			}
+			n := 0
+			for _, qty := range k.Trash {
+				if qty > 0 {
+					n++
+				}
+			}
+			return n
+		}, nil
 	}
 	return nil, fmt.Errorf("unsupported condition value")
 }
@@ -190,6 +480,56 @@ func NamedToCardPriority(named []NameCondition) ([]core.CardCondition, error) {
 	return out, nil
 }
 
+// ModesToCardPriority converts named mode choices to compiled
+// core.ModeChoice entries, mirroring NamedToCardPriority: card IDs are
+// normalized, unknown cards are an error, and each Condition is compiled
+// (an empty Condition means True). Mode strings are preserved verbatim.
+// Semantics in core: ChooseMode returns the Mode of the first entry for
+// the card whose Condition is true (default if none match).
+func ModesToCardPriority(named []ModeNameCondition) ([]core.ModeChoice, error) {
+	out := make([]core.ModeChoice, 0, len(named))
+	for _, n := range named {
+		cardID := normalizeCardID(n.Card)
+		if !core.IsCard(cardID) {
+			return nil, fmt.Errorf("unknown card %s", n.Card)
+		}
+		compiled, err := compileConditionOrTrue(n.Condition)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, core.ModeChoice{
+			CardCondition: core.CardCondition{CardID: cardID, Condition: compiled},
+			Mode:          n.Mode,
+		})
+	}
+	return out, nil
+}
+
+// AmountsToCardPriority converts named amount choices to compiled
+// core.AmountChoice entries, mirroring NamedToCardPriority: card IDs are
+// normalized, unknown cards are an error, and each Condition is compiled
+// (an empty Condition means True). Amounts are preserved verbatim.
+// Semantics in core: ChooseAmount returns the Amount of the first entry
+// for the card whose Condition is true (clamped default if none match).
+func AmountsToCardPriority(named []AmountNameCondition) ([]core.AmountChoice, error) {
+	out := make([]core.AmountChoice, 0, len(named))
+	for _, n := range named {
+		cardID := normalizeCardID(n.Card)
+		if !core.IsCard(cardID) {
+			return nil, fmt.Errorf("unknown card %s", n.Card)
+		}
+		compiled, err := compileConditionOrTrue(n.Condition)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, core.AmountChoice{
+			CardCondition: core.CardCondition{CardID: cardID, Condition: compiled},
+			Amount:        n.Amount,
+		})
+	}
+	return out, nil
+}
+
 func strategyPath(name string) string {
 	return filepath.Join("strategies", strings.TrimSpace(name)+".json")
 }
@@ -250,6 +590,88 @@ func GetPriorityList(name string) ([]core.CardCondition, error) {
 		return nil, err
 	}
 	return NamedToCardPriority(named)
+}
+
+// LoadModeList loads a mode-choice strategy list (strategies/<name>.json)
+// mirroring LoadPriorityList, except a missing condition field is treated
+// as True (see parseConditionTypeOrTrue).
+func LoadModeList(name string) ([]ModeNameCondition, error) {
+	b, err := os.ReadFile(resolveStrategyPath(name))
+	if err != nil {
+		return nil, err
+	}
+	var rawItems []struct {
+		Card      string          `json:"card"`
+		Mode      string          `json:"mode"`
+		Condition json.RawMessage `json:"condition"`
+	}
+	if err := json.Unmarshal(b, &rawItems); err != nil {
+		return nil, err
+	}
+	out := make([]ModeNameCondition, 0, len(rawItems))
+	for _, item := range rawItems {
+		condition, err := parseConditionTypeOrTrue(item.Condition)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ModeNameCondition{
+			Card:      item.Card,
+			Mode:      item.Mode,
+			Condition: condition,
+		})
+	}
+	return out, nil
+}
+
+// LoadAmountList loads an amount-choice strategy list
+// (strategies/<name>.json) mirroring LoadPriorityList, except a missing
+// condition field is treated as True (see parseConditionTypeOrTrue).
+func LoadAmountList(name string) ([]AmountNameCondition, error) {
+	b, err := os.ReadFile(resolveStrategyPath(name))
+	if err != nil {
+		return nil, err
+	}
+	var rawItems []struct {
+		Card      string          `json:"card"`
+		Amount    int             `json:"amount"`
+		Condition json.RawMessage `json:"condition"`
+	}
+	if err := json.Unmarshal(b, &rawItems); err != nil {
+		return nil, err
+	}
+	out := make([]AmountNameCondition, 0, len(rawItems))
+	for _, item := range rawItems {
+		condition, err := parseConditionTypeOrTrue(item.Condition)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, AmountNameCondition{
+			Card:      item.Card,
+			Amount:    item.Amount,
+			Condition: condition,
+		})
+	}
+	return out, nil
+}
+
+// GetModeList loads and compiles a mode-choice strategy list, mirroring
+// GetPriorityList.
+func GetModeList(name string) ([]core.ModeChoice, error) {
+	named, err := LoadModeList(name)
+	if err != nil {
+		return nil, err
+	}
+	return ModesToCardPriority(named)
+}
+
+// GetAmountList loads and compiles an amount-choice strategy list,
+// mirroring GetPriorityList.
+func GetAmountList(name string) ([]core.AmountChoice, error) {
+	named, err := LoadAmountList(name)
+	if err != nil {
+		return nil, err
+	}
+	return AmountsToCardPriority(named)
 }
 
 func SavePriorityList(priority []NameCondition, name string) error {

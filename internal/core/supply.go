@@ -1,8 +1,16 @@
 package core
 
+import "sort"
+
 type SupplyPile struct {
 	CardID string `json:"card_id"`
 	Count  int    `json:"count"`
+	// Counter is an optional per-pile counter (default 0), for shared
+	// pile state such as Farmers' Market / Temple / Wild Hunt gathering
+	// VP, Tax, and landmark/VP pools. Use Kingdom.AddPileCounter /
+	// PileCounter; it is independent of Count (supply copies left) and
+	// is never decremented by RemoveFromSupply.
+	Counter int `json:"counter"`
 }
 
 type GameOverState int
@@ -17,10 +25,24 @@ type Kingdom struct {
 	Trash        map[string]int         `json:"trash"`
 	EmptyPilesTo int                    `json:"empty_piles_to_end"`
 	GameState    GameOverState          `json:"game_state"`
+	// Boons and Hexes are the per-kingdom Boon/Hex decks (card IDs), lazily
+	// populated by ensureBoonHexDecks from BoonDeckIDs/HexDeckIDs on first
+	// DrawBoon/DrawHex. Landscapes holds the landscape card IDs in this
+	// game (Events, Projects, Landmarks, Ways, Prophecies), in the order
+	// they were added via AddLandscape; landscapes never get supply
+	// piles. ActivatedProphecies holds the IDs of prophecies already
+	// activated (once per kingdom; see Player.AdvanceSun).
+	Boons               []string `json:"boons"`
+	Hexes               []string `json:"hexes"`
+	Landscapes          []string `json:"landscapes"`
+	ActivatedProphecies []string `json:"activated_prophecies"`
+	hookDepth           int
+	boonDeckOK          bool
+	hexDeckOK           bool
 }
 
 func NewKingdom(numPlayers int) *Kingdom {
-	k := &Kingdom{Supply: map[string]*SupplyPile{}, Trash: map[string]int{}, EmptyPilesTo: 3, GameState: GameNotOver}
+	k := &Kingdom{Supply: map[string]*SupplyPile{}, Trash: map[string]int{}, EmptyPilesTo: 3, GameState: GameNotOver, Boons: []string{}, Hexes: []string{}, Landscapes: []string{}, ActivatedProphecies: []string{}}
 	k.Initialize(numPlayers)
 	return k
 }
@@ -30,6 +52,23 @@ func (k *Kingdom) addSupply(cardID string, count int) {
 }
 
 func (k *Kingdom) Initialize(numPlayers int) {
+	// Boon/Hex decks start empty and are lazily populated from
+	// BoonDeckIDs/HexDeckIDs by ensureBoonHexDecks; Landscapes and
+	// ActivatedProphecies start empty (landscapes are added per game via
+	// AddLandscape at setup). Nil-guarded so Initialize can be called on
+	// a Kingdom constructed without NewKingdom.
+	if k.Boons == nil {
+		k.Boons = []string{}
+	}
+	if k.Hexes == nil {
+		k.Hexes = []string{}
+	}
+	if k.Landscapes == nil {
+		k.Landscapes = []string{}
+	}
+	if k.ActivatedProphecies == nil {
+		k.ActivatedProphecies = []string{}
+	}
 	numVictoryCards := 8
 	if numPlayers > 2 {
 		numVictoryCards = 12
@@ -161,6 +200,70 @@ func (k *Kingdom) Initialize(numPlayers int) {
 	k.addSupply("hunting_party", 10)
 	k.addSupply("jester", 10)
 	k.addSupply("fairgrounds", numVictoryCards)
+	k.addSupply("crossroads", 10)
+	k.addSupply("duchess", 10)
+	k.addSupply("fools_gold", 10)
+	k.addSupply("develop", 10)
+	k.addSupply("oasis", 10)
+	k.addSupply("oracle", 10)
+	k.addSupply("scheme", 10)
+	k.addSupply("tunnel", numVictoryCards)
+	k.addSupply("jack_of_all_trades", 10)
+	k.addSupply("noble_brigand", 10)
+	k.addSupply("nomad_camp", 10)
+	k.addSupply("silk_road", numVictoryCards)
+	k.addSupply("spice_merchant", 10)
+	k.addSupply("trader", 10)
+	k.addSupply("cache", 10)
+	k.addSupply("cartographer", 10)
+	k.addSupply("embassy", 10)
+	k.addSupply("haggler", 10)
+	k.addSupply("highway", 10)
+	k.addSupply("ill_gotten_gains", 10)
+	k.addSupply("inn", 10)
+	k.addSupply("mandarin", 10)
+	k.addSupply("margrave", 10)
+	k.addSupply("stables", 10)
+	k.addSupply("border_village", 10)
+	k.addSupply("farmland", numVictoryCards)
+
+	// Auto-add a pile for every registered card not already present, so
+	// expansion cards are gainable without editing this list. Default is
+	// 10 copies (numVictoryCards for Victory cards), with overrides for
+	// non-supply / special piles. Landscape cards (Event, Project,
+	// Landmark, Way, Prophecy types) are skipped entirely: landscapes
+	// never get supply piles (they are bought/used via Kingdom.Landscapes,
+	// see AddLandscape and PurchasePhase).
+	overrides := map[string]int{
+		"potion":    20,
+		"spoils":    30,
+		"madman":    20,
+		"mercenary": 20,
+		"horse":     30,
+	}
+	registeredIDs := make([]string, 0, len(cardRegistry))
+	for cardID := range cardRegistry {
+		registeredIDs = append(registeredIDs, cardID)
+	}
+	sort.Strings(registeredIDs)
+	for _, cardID := range registeredIDs {
+		if _, present := k.Supply[cardID]; present {
+			continue
+		}
+		card := cardRegistry[cardID]
+		if card.HasType(CardTypeEvent) || card.HasType(CardTypeProject) || card.HasType(CardTypeLandmark) || card.HasType(CardTypeWay) || card.HasType(CardTypeProphecy) {
+			continue
+		}
+		if count, ok := overrides[cardID]; ok {
+			k.addSupply(cardID, count)
+			continue
+		}
+		if card.HasType(CardTypeVictory) {
+			k.addSupply(cardID, numVictoryCards)
+			continue
+		}
+		k.addSupply(cardID, 10)
+	}
 }
 
 func (k *Kingdom) RemoveFromSupply(cardID string, n int) bool {
@@ -192,4 +295,62 @@ func (k *Kingdom) RemoveFromTrash(cardID string, n int) bool {
 	}
 	k.Trash[cardID] -= n
 	return true
+}
+
+// AddLandscape adds a landscape card ID to the game's landscapes
+// (Kingdom.Landscapes), preserving insertion order and ignoring
+// duplicates. Unknown (unregistered) IDs are ignored, so Landscapes only
+// ever holds registered cards added through this helper. No supply pile
+// is created: landscapes never have piles (see Initialize).
+func (k *Kingdom) AddLandscape(id string) {
+	if k == nil || !IsCard(id) || k.IsLandscape(id) {
+		return
+	}
+	k.Landscapes = append(k.Landscapes, id)
+}
+
+// AddPileCounter adds n to the pile counter of id's supply pile and
+// reports whether a pile existed. It returns false for a nil kingdom or
+// a missing pile (landscapes never have piles) and otherwise always
+// succeeds: n may be negative, and the counter is not clamped — callers
+// own the accounting (e.g. Farmers' Market increments as it is played
+// and is taken/reset when someone gains it). IDs are normalized to
+// lowercase like the other setup helpers.
+func (k *Kingdom) AddPileCounter(id string, n int) bool {
+	if k == nil || k.Supply == nil {
+		return false
+	}
+	pile, ok := k.Supply[normalizeSetupID(id)]
+	if !ok || pile == nil {
+		return false
+	}
+	pile.Counter += n
+	return true
+}
+
+// PileCounter returns the pile counter of id's supply pile, or 0 for a
+// nil kingdom or a missing pile. See AddPileCounter.
+func (k *Kingdom) PileCounter(id string) int {
+	if k == nil || k.Supply == nil {
+		return 0
+	}
+	pile, ok := k.Supply[normalizeSetupID(id)]
+	if !ok || pile == nil {
+		return 0
+	}
+	return pile.Counter
+}
+
+// IsLandscape reports whether id is one of this game's landscapes
+// (Kingdom.Landscapes). A nil kingdom has no landscapes.
+func (k *Kingdom) IsLandscape(id string) bool {
+	if k == nil {
+		return false
+	}
+	for _, landscapeID := range k.Landscapes {
+		if landscapeID == id {
+			return true
+		}
+	}
+	return false
 }

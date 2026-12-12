@@ -1,0 +1,7 @@
+[
+  { "card": "curse", "condition": "True" },
+  { "card": "estate", "condition": "True" },
+  { "card": "copper", "condition": "True" },
+  { "card": "duchy", "condition": "True" },
+  { "card": "province", "condition": "True" }
+]

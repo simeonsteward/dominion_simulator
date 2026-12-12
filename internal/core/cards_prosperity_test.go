@@ -20,6 +20,156 @@ func TestMonumentAddsVPTokens(t *testing.T) {
 	require.Equal(t, p.VP(), 1)
 }
 
+func TestWatchtowerWatchGainTopdecksGainedCard(t *testing.T) {
+	// Wave-3 watcher: WatchGainEffect (in Hand) replaces the old
+	// self-OnGainEffect, which fired only when Watchtower itself was
+	// gained. Heuristic: always topdeck (trash option not taken).
+	if MustCard("watchtower").OnGainEffect != nil {
+		t.Fatal("watchtower must not keep the self OnGainEffect")
+	}
+	if MustCard("watchtower").WatchGainEffect == nil {
+		t.Fatal("watchtower must have a WatchGainEffect")
+	}
+	// Gain to discard with Watchtower in hand -> gained card on deck top.
+	p, _, k := newTestPlayers()
+	p.Hand["watchtower"] = 1
+	p.Cards["watchtower"] = 1
+	p.Deck = []string{"estate"}
+	if !p.Gain(k, "copper", 1) {
+		t.Fatal("expected to gain copper")
+	}
+	if len(p.Deck) == 0 || p.Deck[0] != "copper" {
+		t.Fatalf("expected copper on top of deck after watch, deck=%v", p.Deck)
+	}
+	if countID(p.Discard, "copper") != 0 || p.Cards["copper"] != 1 {
+		t.Fatalf("copper should have moved discard->deck, discard=%v cards=%v", p.Discard, p.Cards)
+	}
+	// Gained to hand already: left alone.
+	p2, _, k2 := newTestPlayers()
+	p2.Hand["watchtower"] = 1
+	p2.Cards["watchtower"] = 1
+	p2.Deck = []string{"estate"}
+	if !p2.GainToHand(k2, "silver", 1) {
+		t.Fatal("expected to gain silver to hand")
+	}
+	if p2.Hand["silver"] != 1 || countID(p2.Deck, "silver") != 0 || countID(p2.Discard, "silver") != 0 {
+		t.Fatalf("silver gained to hand must stay there, hand=%v deck=%v discard=%v", p2.Hand, p2.Deck, p2.Discard)
+	}
+	// Gained to topdeck already: left alone.
+	p3, _, k3 := newTestPlayers()
+	p3.Hand["watchtower"] = 1
+	p3.Cards["watchtower"] = 1
+	if !p3.GainToTopDeck(k3, "gold", 1) {
+		t.Fatal("expected to gain gold to topdeck")
+	}
+	if len(p3.Deck) == 0 || p3.Deck[0] != "gold" || countID(p3.Discard, "gold") != 0 {
+		t.Fatalf("gold gained to topdeck must stay there, deck=%v discard=%v", p3.Deck, p3.Discard)
+	}
+	// Another player's gain must not trigger the watcher's Watchtower
+	// (guard owner == other): a stale Silver in the watcher's discard
+	// stays put and the watcher's deck is untouched.
+	actor, watcher, k4 := newTestPlayers()
+	watcher.Hand["watchtower"] = 1
+	watcher.Cards["watchtower"] = 1
+	watcher.Discard = []string{"silver"}
+	watcher.Deck = []string{"copper"}
+	actor.Priorities = &PlayerPriorities{Name: "actor", BuyPriority: []CardCondition{{CardID: "silver", Condition: always()}}}
+	actor.Coins = 3
+	actor.Buys = 1
+	actor.PurchasePhase(watcher, k4)
+	if actor.Cards["silver"] != 1 || countID(actor.Discard, "silver") != 1 {
+		t.Fatalf("actor should have gained silver to discard, cards=%v discard=%v", actor.Cards, actor.Discard)
+	}
+	if len(watcher.Deck) != 1 || watcher.Deck[0] != "copper" || countID(watcher.Discard, "silver") != 1 {
+		t.Fatalf("watcher must be unaffected by opponent gain, deck=%v discard=%v", watcher.Deck, watcher.Discard)
+	}
+}
+
+func TestWatchtowerChoicePolicyTrashMode(t *testing.T) {
+	// Override: ModePriority "trash" trashes the just-gained copy
+	// instead of topdecking it (the default mode, covered by
+	// TestWatchtowerWatchGainTopdecksGainedCard).
+	p, _, k := newTestPlayers()
+	p.Priorities.ModePriority = []ModeChoice{
+		{CardCondition: CardCondition{CardID: "watchtower", Condition: always()}, Mode: "trash"},
+	}
+	p.Hand["watchtower"] = 1
+	p.Cards["watchtower"] = 1
+	p.Deck = []string{"estate"}
+	if !p.Gain(k, "copper", 1) {
+		t.Fatal("expected to gain copper")
+	}
+	if countID(p.Discard, "copper") != 0 || len(p.Deck) != 1 || p.Deck[0] != "estate" {
+		t.Fatalf("watchtower trash mode must not topdeck the copper, discard=%v deck=%v", p.Discard, p.Deck)
+	}
+	if p.Cards["copper"] != 0 || k.Trash["copper"] != 1 {
+		t.Fatalf("watchtower trash mode must trash the copper (ownership drops), cards=%v trash=%v", p.Cards, k.Trash)
+	}
+}
+
+func TestVaultChoicePolicyDefaultDiscardsDownToThree(t *testing.T) {
+	// Default (no AmountPriority): after drawing 2 (5 Copper + 2
+	// Silver = 7 cards), discard down to 3 for $1 each, as before.
+	p, o, k := newTestPlayers()
+	p.Hand["copper"] = 5
+	p.Cards["copper"] = 5
+	p.Deck = []string{"silver", "silver"}
+	MustCard("vault").PlayAction(p, o, k)
+	if p.Coins != 4 {
+		t.Fatalf("default vault: expected $4 for 4 discards, got %d", p.Coins)
+	}
+	if totalInHand(p) != 3 || countID(p.Discard, "copper") != 4 {
+		t.Fatalf("default vault must discard down to 3, hand=%v discard=%v", p.Hand, p.Discard)
+	}
+}
+
+func TestVaultChoicePolicyAmountOverrideDiscardsExactlyOne(t *testing.T) {
+	// Override: AmountPriority amount=1 discards exactly 1 card for
+	// $1 even though the default would discard down to 3.
+	p, o, k := newTestPlayers()
+	p.Priorities.AmountPriority = []AmountChoice{
+		{CardCondition: CardCondition{CardID: "vault", Condition: always()}, Amount: 1},
+	}
+	p.Hand["copper"] = 5
+	p.Cards["copper"] = 5
+	p.Deck = []string{"silver", "silver"}
+	MustCard("vault").PlayAction(p, o, k)
+	if p.Coins != 1 {
+		t.Fatalf("vault amount override: expected $1 for 1 discard, got %d", p.Coins)
+	}
+	if totalInHand(p) != 6 || len(p.Discard) != 1 {
+		t.Fatalf("vault amount override must discard exactly 1, hand=%v discard=%v", p.Hand, p.Discard)
+	}
+}
+
+func TestKingsCourtSkipsItselfWithTwoCopiesInHand(t *testing.T) {
+	// Self-target guard: King's Court must target Smithy (played 3x),
+	// never another King's Court copy.
+	p, o, k := newTestPlayers()
+	p.Priorities = &PlayerPriorities{
+		Name:               "p",
+		ActionPlayPriority: []CardCondition{{CardID: "kings_court", Condition: always()}, {CardID: "smithy", Condition: always()}},
+	}
+	p.Hand["kings_court"] = 2
+	p.Hand["smithy"] = 1
+	p.Cards["kings_court"] = 2
+	p.Cards["smithy"] = 1
+	p.Deck = obsDeckOf("copper", 12)
+	p.Actions = 1
+	if !p.PlayActionFromHand("kings_court", o, k) {
+		t.Fatal("expected king's court to play")
+	}
+	if p.Hand["smithy"] != 0 || countID(p.CardsInPlay, "smithy") != 1 {
+		t.Fatalf("smithy should be in play exactly once, hand=%v inPlay=%v", p.Hand, p.CardsInPlay)
+	}
+	if p.Hand["copper"] != 9 {
+		t.Fatalf("smithy three times should draw 9 coppers, hand=%v", p.Hand)
+	}
+	if p.Hand["kings_court"] != 1 || countID(p.CardsInPlay, "kings_court") != 1 {
+		t.Fatalf("spare king's court must stay in hand: hand=%v inPlay=%v", p.Hand, p.CardsInPlay)
+	}
+}
+
 func TestWorkersVillageBonuses(t *testing.T) {
 	p, o, k := newTestPlayers()
 	MustCard("workers_village").PlayAction(p, o, k)
