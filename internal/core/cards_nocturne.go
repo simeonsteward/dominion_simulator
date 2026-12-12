@@ -335,8 +335,8 @@ var nocturneHexEffects = map[string]nocturneHexEffect{
 		trashed := MustCard(id)
 		universe := []CardType{CardTypeAction, CardTypeTreasure, CardTypeVictory, CardTypeReaction, CardTypeAttack, CardTypeDuration, CardTypeNight, CardTypeReserve, CardTypeTraveller, CardTypeLooter, CardTypeKnight, CardTypeRuins, CardTypeShelter, CardTypeFate, CardTypeDoom, CardTypeHeirloom, CardTypeHorse, CardTypeShadow}
 		bestID, bestCost := "", -1
-		for candID, pile := range kingdom.Supply {
-			if pile == nil || pile.Count <= 0 || !IsCard(candID) {
+		for _, candID := range kingdom.candidateSupplyIDs() {
+			if !kingdom.PileAvailable(candID) || !IsCard(candID) {
 				continue
 			}
 			cand := MustCard(candID)
@@ -853,7 +853,7 @@ func registerNocturneCards() {
 		}
 		cost := MustCard(trash).Cost
 		for _, spirit := range []string{"ghost", "imp", "will_o_wisp"} {
-			if pile := kingdom.Supply[spirit]; pile != nil && pile.Count > 0 && MustCard(spirit).Cost < cost {
+			if kingdom.PileAvailable(spirit) && MustCard(spirit).Cost < cost {
 				_ = owner.Gain(kingdom, spirit, 1)
 				return
 			}
@@ -1077,7 +1077,7 @@ func registerNocturneCards() {
 		id := owner.chooseBuyUpToCost(opponent, kingdom, 1<<30, true)
 		if id == "" {
 			for _, fallback := range []string{"gold", "silver", "copper"} {
-				if pile := kingdom.Supply[fallback]; pile != nil && pile.Count > 0 {
+				if kingdom.PileAvailable(fallback) {
 					id = fallback
 					break
 				}

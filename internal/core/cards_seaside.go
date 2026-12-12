@@ -23,7 +23,12 @@ func registerSeasideCards() {
 		for returns < 2 && owner.Hand[cardID] > 0 {
 			owner.Hand[cardID]--
 			owner.Cards[cardID]--
-			kingdom.Supply[cardID].Count++
+			// Return-to-pile is a raw pile write (kept): queued
+			// cards have no Supply pile, so the copy simply vanishes
+			// instead of panicking on a nil pile.
+			if pile := kingdom.Supply[cardID]; pile != nil {
+				pile.Count++
+			}
 			returns++
 		}
 		if !AttackBlocked(opponent) {

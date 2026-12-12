@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"math/rand"
 	"sort"
 )
@@ -23,6 +24,161 @@ func consumeExtraTurn(p *Player) bool {
 	return true
 }
 
+// setupYoungWitchBane chooses the Bane card for Young Witch when she
+// is in the kingdom. It must be called after RestrictToKingdom (so
+// PileCount("young_witch") > 0 tells whether she survived the
+// restrict) and before InitOrderedPiles (so a split-pile top chosen
+// as Bane stays a normal pile: its bottom was pruned by Restrict and
+// is not re-added, so no split queue forms for it).
+//
+// Candidates are every KingdomPileIDs() entry costing $2 or $3 that
+// is not in selected (KingdomPileIDs already excludes Basics,
+// potion, NonSupply piles, landscapes and split bottoms). The pick
+// is seeded (seed^0xBA3E) over the sorted candidate list; the chosen
+// card gets its own pile of 10 via addSupply and its ID is recorded
+// in Kingdom.BaneID. Young Witch's effect never reads BaneID — in
+// this simulator the Bane matters only as the extra buyable pile
+// plus the record (the real "opponent cannot buy the Bane" clause is
+// not enforced). No-op when Young Witch is absent, when a Bane was
+// already chosen, or when no candidate exists.
+func setupYoungWitchBane(k *Kingdom, seed int64, selected []string) {
+	if k == nil || k.BaneID != "" || k.PileCount("young_witch") <= 0 {
+		return
+	}
+	selectedSet := map[string]bool{}
+	for _, raw := range selected {
+		selectedSet[normalizeSetupID(raw)] = true
+	}
+	candidates := []string{}
+	for _, id := range KingdomPileIDs() {
+		if selectedSet[id] {
+			continue
+		}
+		if card := MustCard(id); card.Cost >= 2 && card.Cost <= 3 {
+			candidates = append(candidates, id)
+		}
+	}
+	if len(candidates) == 0 {
+		return
+	}
+	pick := candidates[rand.New(rand.NewSource(seed^0xBA3E)).Intn(len(candidates))]
+	if k.Supply == nil {
+		k.Supply = map[string]*SupplyPile{}
+	}
+	k.addSupply(pick, 10)
+	k.BaneID = pick
+}
+
+// kingdomHasAnyPile reports whether any of ids has copies in the
+// kingdom supply/queues at setup time. The Bane pile is skipped: it
+// is an extra pile, not one of the 10 selected slots, so it must not
+// by itself trigger the Heirloom/Shelter presence rules.
+func kingdomHasAnyPile(k *Kingdom, ids []string) bool {
+	if k == nil {
+		return false
+	}
+	for _, id := range ids {
+		if id == k.BaneID {
+			continue
+		}
+		if k.PileCountFor(id) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ensureSupplyCount tops id's pile up to at least min copies,
+// (re-)adding the pile when RestrictToKingdom pruned it.
+func ensureSupplyCount(k *Kingdom, id string, min int) {
+	if k == nil {
+		return
+	}
+	if k.Supply == nil {
+		k.Supply = map[string]*SupplyPile{}
+	}
+	if pile, ok := k.Supply[id]; ok && pile != nil {
+		if pile.Count < min {
+			pile.Count = min
+		}
+		return
+	}
+	k.addSupply(id, min)
+}
+
+// setupStartingDecks builds both players' starting decks, applying
+// the Heirloom and Shelter setup rules (real Dominion lets the
+// players choose; in-simulator the choice is randomized, seeded
+// from the game seed):
+//
+//   - Heirloom: if any NocturneKingdomIDs pile is in the kingdom
+//     (detected from the post-Restrict supply/queues, Bane pile
+//     excluded), one HeirloomPileIDs card is picked seeded
+//     (seed^0x48454952) and each player replaces their 7 starting
+//     Coppers with it via InitializeVariant. Its pile is topped up
+//     to at least 14 copies first (2 players x 7): Restrict pruned
+//     the NonSupply heirloom piles, so the pile is (re-)added with
+//     count 14 when missing/short.
+//   - Shelters: if any DarkAgeKingdomIDs pile is in the kingdom AND
+//     a seeded flip succeeds (seed^0x51E175, 50%), each player
+//     replaces their 3 starting Estates with the three
+//     ShelterPileIDs. Each shelter pile is topped up to at least 2
+//     copies (2 players x 1) when missing/short.
+//   - Neither rule firing keeps the plain Initialize behaviour
+//     (7 Coppers + 3 Estates each, Estates bypassing the supply).
+//
+// When a variant fires, the EmptyPilesTo/GameState snapshot taken
+// before the InitializeVariant gains is restored afterwards: the
+// setup takes exactly empty the topped-up heirloom/shelter piles,
+// and a starting-deck take must not count toward the 3-empty-pile
+// game end (plain Initialize likewise never touches the Estate
+// pile). Must be called after Restrict/InitOrderedPiles/landscapes
+// and before any play, exactly as RunGame calls it; tests call it
+// directly on manually restricted kingdoms.
+func setupStartingDecks(k *Kingdom, seed int64, p1, p2 *Player) error {
+	if k == nil {
+		return errors.New("setupStartingDecks.NilKingdom")
+	}
+	if p1 == nil || p2 == nil {
+		return errors.New("setupStartingDecks.NilPlayer")
+	}
+
+	heirloomID := ""
+	if kingdomHasAnyPile(k, NocturneKingdomIDs) && len(HeirloomPileIDs) > 0 {
+		heirloomID = HeirloomPileIDs[rand.New(rand.NewSource(seed^0x48454952)).Intn(len(HeirloomPileIDs))]
+		ensureSupplyCount(k, heirloomID, 14)
+	}
+
+	var shelterIDs []string
+	if kingdomHasAnyPile(k, DarkAgeKingdomIDs) && rand.New(rand.NewSource(seed^0x51E175)).Intn(2) == 0 {
+		shelterIDs = append([]string(nil), ShelterPileIDs...)
+		for _, id := range shelterIDs {
+			ensureSupplyCount(k, id, 2)
+		}
+	}
+
+	if heirloomID == "" && len(shelterIDs) == 0 {
+		if err := p1.Initialize(k); err != nil {
+			return err
+		}
+		return p2.Initialize(k)
+	}
+
+	emptyBefore, stateBefore := k.EmptyPilesTo, k.GameState
+	err1 := p1.InitializeVariant(k, heirloomID, shelterIDs)
+	var err2 error
+	if err1 == nil {
+		err2 = p2.InitializeVariant(k, heirloomID, shelterIDs)
+	}
+	// Setup takes must not end the game (see doc comment).
+	k.EmptyPilesTo = emptyBefore
+	k.GameState = stateBefore
+	if err1 != nil {
+		return err1
+	}
+	return err2
+}
+
 func RunGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorities) (GameResult, error) {
 	kingdom := NewKingdom(2)
 	// Faithful setup: each game uses 10 chosen Kingdom piles (seeded, so
@@ -32,6 +188,10 @@ func RunGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorit
 	// buy/gain paths require a non-empty supply pile.
 	selected := SelectKingdomForSeed(seed, nil, 10)
 	kingdom.RestrictToKingdom(selected, nil)
+	// Young Witch's Bane (if she was selected): a seeded $2/$3 pile
+	// outside the 10, added before InitOrderedPiles so it is never
+	// collapsed into a queue by itself (see setupYoungWitchBane).
+	setupYoungWitchBane(kingdom, seed, selected)
 	// Collapse ordered groups (Knights/Ruins/Loot/split piles) next,
 	// before landscapes (see ordered.go): Restrict kept the individual
 	// member piles, this builds the queues from them.
@@ -41,10 +201,10 @@ func RunGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorit
 	rng2 := rand.New(rand.NewSource(seed + 2))
 	p1 := NewPlayer(p1Priorities.Name, p1Priorities, rng1)
 	p2 := NewPlayer(p2Priorities.Name, p2Priorities, rng2)
-	if err := p1.Initialize(kingdom); err != nil {
-		return GameResultLoss, err
-	}
-	if err := p2.Initialize(kingdom); err != nil {
+	// Starting decks: plain Initialize, or InitializeVariant when a
+	// Nocturne pile (Heirloom) / a Dark Ages pile + seeded flip
+	// (Shelters) is in the kingdom (see setupStartingDecks).
+	if err := setupStartingDecks(kingdom, seed, p1, p2); err != nil {
 		return GameResultLoss, err
 	}
 	// Setup bonuses from selected Kingdom cards (printed setup text):

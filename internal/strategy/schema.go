@@ -128,10 +128,11 @@ func valueFunc(v ConditionValue) (func(*core.Player, *core.Player, *core.Kingdom
 		}
 		cardID = normalizeCardID(cardID)
 		return func(_ *core.Player, _ *core.Player, k *core.Kingdom) int {
-			if pile := k.Supply[cardID]; pile != nil {
-				return pile.Count
+			if k == nil {
+				return 0
 			}
-			return 0
+			// Queue-aware (ordered piles have no Supply entries).
+			return k.PileCountFor(cardID)
 		}, nil
 	}
 	if _, ok := v["CountAllCardsInDeck"]; ok {

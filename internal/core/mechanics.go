@@ -120,11 +120,21 @@ func mostCommonCard(p *Player) string {
 	return bestID
 }
 
-// emptyPileCount returns the number of supply piles with no cards left.
+// emptyPileCount returns the number of supply piles with no cards left,
+// including emptied ordered queues (each queue counts as one pile; split
+// queues count only when fully empty).
 func emptyPileCount(k *Kingdom) int {
+	if k == nil {
+		return 0
+	}
 	count := 0
 	for _, pile := range k.Supply {
 		if pile.Count <= 0 {
+			count++
+		}
+	}
+	for _, queue := range k.OrderedQueues {
+		if len(queue) == 0 {
 			count++
 		}
 	}

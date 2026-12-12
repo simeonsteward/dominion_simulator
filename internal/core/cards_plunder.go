@@ -502,8 +502,7 @@ func plunderChooseTreasureGain(owner, opponent *Player, kingdom *Kingdom, maxCos
 				continue
 			}
 			card := MustCard(id)
-			pile := kingdom.Supply[id]
-			if pile == nil || pile.Count <= 0 || !card.HasType(CardTypeTreasure) || card.Cost >= maxCostExclusive || card.PotionCost > 0 || card.DebtCost > 0 {
+			if !kingdom.PileAvailable(id) || !card.HasType(CardTypeTreasure) || card.Cost >= maxCostExclusive || card.PotionCost > 0 || card.DebtCost > 0 {
 				continue
 			}
 			if priority.Condition(owner, opponent, kingdom) {
@@ -513,18 +512,12 @@ func plunderChooseTreasureGain(owner, opponent *Player, kingdom *Kingdom, maxCos
 	}
 	best := ""
 	bestCoin, bestCost := -1, -1
-	ids := make([]string, 0, len(kingdom.Supply))
-	for id := range kingdom.Supply {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
+	for _, id := range kingdom.candidateSupplyIDs() {
 		if plunderIsLoot(id) || !IsCard(id) {
 			continue
 		}
 		card := MustCard(id)
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 || !card.HasType(CardTypeTreasure) || card.Cost >= maxCostExclusive || card.PotionCost > 0 || card.DebtCost > 0 {
+		if !kingdom.PileAvailable(id) || !card.HasType(CardTypeTreasure) || card.Cost >= maxCostExclusive || card.PotionCost > 0 || card.DebtCost > 0 {
 			continue
 		}
 		if card.Coin > bestCoin || (card.Coin == bestCoin && card.Cost > bestCost) {
@@ -548,8 +541,7 @@ func plunderChooseActionGain(owner, opponent *Player, kingdom *Kingdom) string {
 				continue
 			}
 			card := MustCard(id)
-			pile := kingdom.Supply[id]
-			if pile == nil || pile.Count <= 0 || !card.HasType(CardTypeAction) || card.PotionCost > 0 || card.DebtCost > 0 {
+			if !kingdom.PileAvailable(id) || !card.HasType(CardTypeAction) || card.PotionCost > 0 || card.DebtCost > 0 {
 				continue
 			}
 			if priority.Condition(owner, opponent, kingdom) {
@@ -559,18 +551,12 @@ func plunderChooseActionGain(owner, opponent *Player, kingdom *Kingdom) string {
 	}
 	best := ""
 	bestCost := -1
-	ids := make([]string, 0, len(kingdom.Supply))
-	for id := range kingdom.Supply {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
+	for _, id := range kingdom.candidateSupplyIDs() {
 		if !IsCard(id) {
 			continue
 		}
 		card := MustCard(id)
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 || !card.HasType(CardTypeAction) || card.PotionCost > 0 || card.DebtCost > 0 {
+		if !kingdom.PileAvailable(id) || !card.HasType(CardTypeAction) || card.PotionCost > 0 || card.DebtCost > 0 {
 			continue
 		}
 		if card.Cost > bestCost {
@@ -691,8 +677,7 @@ func registerPlunderCards() {
 				if !IsCard(id) || plunderIsLoot(id) || !MustCard(id).HasType(CardTypeDuration) {
 					return false
 				}
-				pile := kingdom.Supply[id]
-				return pile != nil && pile.Count > 0
+				return kingdom.PileAvailable(id)
 			}
 			if owner.Priorities != nil {
 				for _, priority := range owner.Priorities.BuyPriority {
@@ -704,12 +689,7 @@ func registerPlunderCards() {
 			}
 			if gain == "" {
 				bestCost := -1
-				ids := make([]string, 0, len(kingdom.Supply))
-				for id := range kingdom.Supply {
-					ids = append(ids, id)
-				}
-				sort.Strings(ids)
-				for _, id := range ids {
+				for _, id := range kingdom.candidateSupplyIDs() {
 					if durationAvailable(id) && MustCard(id).Cost > bestCost {
 						bestCost = MustCard(id).Cost
 						gain = id
@@ -1122,8 +1102,7 @@ func registerPlunderCards() {
 		if kingdom == nil || plunderIsLoot(gainedID) || !IsCard(gainedID) {
 			return
 		}
-		pile := kingdom.Supply[gainedID]
-		if pile == nil || pile.Count != 0 {
+		if !kingdom.pileIsEmpty(gainedID) {
 			return
 		}
 		if plunderCountDurationMat(owner, "search") == 0 {
@@ -1713,7 +1692,7 @@ func registerPlunderCards() {
 				if plunderIsLoot(id) {
 					continue
 				}
-				if pile := kingdom.Supply[id]; pile != nil && pile.Count > 0 {
+				if kingdom.PileAvailable(id) {
 					_ = owner.Gain(kingdom, id, 1)
 					break
 				}

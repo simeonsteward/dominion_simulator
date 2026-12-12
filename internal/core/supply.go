@@ -32,6 +32,13 @@ type Kingdom struct {
 	// PileCountFor). Empty map until InitOrderedPiles collapses the
 	// per-card piles, so kingdoms that never call it behave as before.
 	OrderedQueues map[string][]string `json:"ordered_queues"`
+	// BaneID is the Bane card chosen at setup when Young Witch is in
+	// the kingdom (setupYoungWitchBane in game.go: a seeded $2/$3
+	// Kingdom card outside the 10 selected piles, with its own pile
+	// in Supply). It is only a record plus the extra pile: Young
+	// Witch's effect is unchanged and never reads BaneID. Empty when
+	// Young Witch was not selected (or no $2/$3 candidate existed).
+	BaneID string `json:"bane_id"`
 	// Boons and Hexes are the per-kingdom Boon/Hex decks (card IDs), lazily
 	// populated by ensureBoonHexDecks from BoonDeckIDs/HexDeckIDs on first
 	// DrawBoon/DrawHex. Landscapes holds the landscape card IDs in this

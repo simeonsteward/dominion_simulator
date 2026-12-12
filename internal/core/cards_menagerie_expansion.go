@@ -79,18 +79,12 @@ func menagerieExileCount(p *Player, cardID string) int {
 // available pile alphabetically.
 func menagerieChooseExileFromSupply(kingdom *Kingdom) string {
 	for _, id := range []string{"silver", "gold"} {
-		if pile := kingdom.Supply[id]; pile != nil && pile.Count > 0 {
+		if kingdom.PileAvailable(id) {
 			return id
 		}
 	}
-	ids := make([]string, 0, len(kingdom.Supply))
-	for id := range kingdom.Supply {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		pile := kingdom.Supply[id]
-		if pile.Count > 0 && !MustCard(id).HasType(CardTypeVictory) {
+	for _, id := range kingdom.candidateSupplyIDs() {
+		if kingdom.PileAvailable(id) && IsCard(id) && !MustCard(id).HasType(CardTypeVictory) {
 			return id
 		}
 	}
@@ -210,18 +204,12 @@ func menagerieChooseActionFromSupply(owner, opponent *Player, kingdom *Kingdom) 
 		if !IsCard(id) || id == "horse" || !MustCard(id).HasType(CardTypeAction) {
 			continue
 		}
-		if pile := kingdom.Supply[id]; pile != nil && pile.Count > 0 && priority.Condition(owner, opponent, kingdom) {
+		if kingdom.PileAvailable(id) && priority.Condition(owner, opponent, kingdom) {
 			return id
 		}
 	}
-	ids := make([]string, 0, len(kingdom.Supply))
-	for id := range kingdom.Supply {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		pile := kingdom.Supply[id]
-		if id != "horse" && pile.Count > 0 && MustCard(id).HasType(CardTypeAction) {
+	for _, id := range kingdom.candidateSupplyIDs() {
+		if id != "horse" && kingdom.PileAvailable(id) && IsCard(id) && MustCard(id).HasType(CardTypeAction) {
 			return id
 		}
 	}
@@ -1494,14 +1482,10 @@ func registerMenagerieEvents() {
 		if kingdom == nil {
 			return
 		}
-		ids := make([]string, 0, len(kingdom.Supply))
-		for id := range kingdom.Supply {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			pile := kingdom.Supply[id]
-			if id != "horse" && pile.Count > 0 && MustCard(id).HasType(CardTypeAction) {
+		// One copy per Action pile: candidateSupplyIDs snapshots the
+		// piles (Supply IDs plus queue fronts) before any gain.
+		for _, id := range kingdom.candidateSupplyIDs() {
+			if id != "horse" && kingdom.PileAvailable(id) && IsCard(id) && MustCard(id).HasType(CardTypeAction) {
 				_ = owner.Gain(kingdom, id, 1)
 			}
 		}

@@ -38,17 +38,18 @@ package core
 //     chooses which specific card to gain/buy. RestrictToKingdom keeps
 //     ALL Knight piles when Knights is chosen (see below) to approximate
 //     the single pile.
-//   - Split piles (only the top card is available until the pile segment
-//     empties, then the next card is revealed). Needs an ordered pile
-//     type (see below) plus top-card-only checks in PurchasePhase,
-//     chooseBuyUpToCost and gainByExactCost.
+//   - Split piles: implemented in ordered.go (one selectable slot per
+//     pair — KingdomPileIDs holds only the top card, RestrictToKingdom
+//     keeps the bottom as a required extra, InitOrderedPiles builds the
+//     [top x5, bottom x5] queue). PurchasePhase, chooseBuyUpToCost and
+//     gainByExactCost gate on PileAvailable.
 //   - Grouped Loot pile (Plunder Loot is one pile of 2 copies x 15 Loot
 //     types, shuffled; gaining Loot takes the top card). Needs the
 //     ordered pile type; Gain(k, "loot", 1) would pop the top Loot ID.
-//   - Bane card for Young Witch (a random $2/$3 card not in the 10,
-//     with its own pile of 10). Needs selection storage (e.g. a
-//     Kingdom field for the Bane ID, which lives in supply.go) plus a
-//     Restrict-time draw from the non-selected pool.
+//   - Bane card for Young Witch: implemented in game.go
+//     (setupYoungWitchBane, called in RunGame after Restrict):
+//     Kingdom.BaneID (supply.go) records a seeded $2/$3 pick outside
+//     the selected 10, with its own pile of 10 in Supply.
 //
 // What would be needed for all of the above: replace/augment SupplyPile
 // with an ordered pile, e.g. type OrderedPile struct { Cards []string }
@@ -251,6 +252,128 @@ var HorseGainerIDs = map[string]bool{
 	"livery":   true,
 }
 
+// NocturneKingdomIDs lists the 33 Nocturne Kingdom cards registered in
+// cards_nocturne.go (the Fate/Doom/Night/Victory/plain kingdom piles,
+// including werewolf; excluding the 7 Heirlooms and the Nocturne
+// extras such as imp/ghost/wish/zombies/bat). RunGame's setup
+// (setupStartingDecks in game.go) uses it for the Heirloom rule: if
+// any selected pile is in this set, a seeded Heirloom replaces the
+// starting Coppers.
+var NocturneKingdomIDs = []string{
+	"bard",
+	"blessed_village",
+	"cemetery",
+	"changeling",
+	"cobbler",
+	"conclave",
+	"crypt",
+	"cursed_village",
+	"den_of_sin",
+	"devils_workshop",
+	"druid",
+	"exorcist",
+	"faithful_hound",
+	"fool",
+	"ghost_town",
+	"guardian",
+	"idol",
+	"leprechaun",
+	"monastery",
+	"necromancer",
+	"night_watchman",
+	"pixie",
+	"pooka",
+	"raider",
+	"sacred_grove",
+	"secret_cave",
+	"shepherd",
+	"skulk",
+	"tormentor",
+	"tracker",
+	"tragic_hero",
+	"vampire",
+	"werewolf",
+}
+
+// DarkAgeKingdomIDs lists the Dark Ages Kingdom cards registered in
+// cards_darkages.go, excluding the Knights (one pile), the Ruins, the
+// Shelters, and the Spoils/Madman/Mercenary extras. RunGame's setup
+// (setupStartingDecks in game.go) uses it for the Shelter rule: if any
+// selected pile is in this set and a seeded flip succeeds, the
+// Shelters replace the starting Estates.
+var DarkAgeKingdomIDs = []string{
+	"altar",
+	"armory",
+	"band_of_misfits",
+	"bandit_camp",
+	"beggar",
+	"catacombs",
+	"count",
+	"counterfeit",
+	"cultist",
+	"death_cart",
+	"feodum",
+	"forager",
+	"fortress",
+	"graverobber",
+	"hermit",
+	"hunting_grounds",
+	"ironmonger",
+	"junk_dealer",
+	"marauder",
+	"market_square",
+	"mystic",
+	"pillage",
+	"poor_house",
+	"procession",
+	"rats",
+	"rebuild",
+	"rogue",
+	"sage",
+	"scavenger",
+	"squire",
+	"storeroom",
+	"urchin",
+	"vagrant",
+	"wandering_minstrel",
+}
+
+// HeirloomPileIDs lists the 7 Heirloom cards (also in
+// NonSupplyPileIDs), sorted. setupStartingDecks picks one seeded from
+// this list when a Nocturne Kingdom card is in the game.
+var HeirloomPileIDs = []string{
+	"cursed_gold",
+	"goat",
+	"haunted_mirror",
+	"lucky_coin",
+	"magic_lamp",
+	"pasture",
+	"pouch",
+}
+
+// ShelterPileIDs lists the 3 Shelter cards (also in
+// NonSupplyPileIDs). setupStartingDecks uses all three, in this
+// order, when the Shelter rule fires.
+var ShelterPileIDs = []string{
+	"hovel",
+	"necropolis",
+	"overgrown_estate",
+}
+
+// splitBottomPileIDs are the bottom cards of the Empires split piles
+// (splitPilePairs in ordered.go, top card first): rocks, plunder,
+// fortune, emporium, bustling_village. They are not separate
+// selectable slots: KingdomPileIDs holds only each pair's top card,
+// and RestrictToKingdom keeps the bottom pile as a required extra
+// whenever the top is selected (or passed as an extra).
+var splitBottomPileIDs = map[string]bool{
+	"rocks":            true,
+	"plunder":          true,
+	"fortune":          true,
+	"emporium":         true,
+	"bustling_village": true,
+}
+
 // IsKnightCard reports whether id is a registered Knight card (via the
 // CardTypeKnight registry type, not the static KnightPileIDs list, so
 // it stays correct if more Knights are ever registered). Unknown IDs
@@ -270,7 +393,10 @@ func IsKnightCard(id string) bool {
 // Landmark/Way/Prophecy — landscapes never get supply piles, matching
 // Kingdom.Initialize in supply.go). The 10 Knights collapse to the
 // single representative KnightsPileRepresentativeID (see its doc), so
-// the Knights pile occupies exactly one selectable slot.
+// the Knights pile occupies exactly one selectable slot. Each Empires
+// split pile likewise occupies one slot: only its TOP card is
+// returned (splitBottomPileIDs are excluded), and selecting the top
+// keeps the bottom pile via RestrictToKingdom's required-extra rule.
 func KingdomPileIDs() []string {
 	ids := make([]string, 0, len(cardRegistry))
 	for id := range cardRegistry {
@@ -281,7 +407,7 @@ func KingdomPileIDs() []string {
 	knightRepresentativeTaken := false
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if IsBasicSupplyCard(id) || NonSupplyPileIDs[id] || id == "potion" {
+		if IsBasicSupplyCard(id) || NonSupplyPileIDs[id] || id == "potion" || splitBottomPileIDs[id] {
 			continue
 		}
 		card := cardRegistry[id]
@@ -342,6 +468,10 @@ func (k *Kingdom) PileCount(id string) int {
 //   - all 8 Traveller stages: if "page" or "peasant" is selected (or
 //     any stage itself is listed, since the exchange chain needs the
 //     following stages)
+//   - the bottom card of each Empires split pile: if its TOP card is
+//     selected (KingdomPileIDs holds only tops, so a split pile is one
+//     selectable slot; InitOrderedPiles then forms the [top x5,
+//     bottom x5] queue from the two piles)
 //
 // Shelters, Heirlooms, Traveller stages, Nocturne extras and Loot are
 // otherwise kept ONLY if explicitly listed in selected or extras.
@@ -439,6 +569,16 @@ func (k *Kingdom) RestrictToKingdom(selected []string, extras []string) {
 	if needTravellerStages {
 		for _, id := range TravellerStageIDs {
 			keep[id] = true
+		}
+	}
+	// Split piles are one selectable slot (the top card): selecting a
+	// top keeps its bottom pile so InitOrderedPiles can form the
+	// ordered queue. Computed over selected ∪ extras like every
+	// required-extra rule above; a bottom listed directly is already
+	// kept as an effective ID.
+	for _, pair := range splitPilePairs {
+		if seen[pair[0]] {
+			keep[pair[1]] = true
 		}
 	}
 

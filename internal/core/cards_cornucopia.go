@@ -169,7 +169,7 @@ func registerCornucopiaCards() {
 			owner.VPTokens += 1
 			return
 		}
-		if kingdom.Supply[id] != nil && kingdom.Supply[id].Count > 0 {
+		if kingdom.PileAvailable(id) {
 			_ = owner.Gain(kingdom, id, 1)
 		}
 	}})

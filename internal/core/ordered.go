@@ -130,8 +130,8 @@ func (k *Kingdom) PileAvailable(id string) bool {
 // PileCountFor > 0 while not being buyable/gainable. PileCount
 // (setup.go) is unchanged and reads the Supply only — queued groups
 // have no Supply entries, so PileCount on a queued card returns 0
-// (strategy CountInSupply conditions therefore read 0 for queued
-// cards; see docs/mechanics-hooks.md).
+// (strategy CountInSupply reads PileCountFor centrally and is
+// queue-aware; see docs/mechanics-hooks.md).
 func (k *Kingdom) PileCountFor(id string) int {
 	if k == nil || id == "" {
 		return 0
@@ -150,6 +150,44 @@ func (k *Kingdom) PileCountFor(id string) int {
 		return pile.Count
 	}
 	return 0
+}
+
+// pileIsEmpty reports whether id's pile exists and has no copies left:
+// a Supply pile with Count <= 0, or an ordered queue that is completely
+// empty (a tombstone — for split piles only when BOTH segments are
+// gone, so the top card of a part-drained split pile is not "empty").
+// A card with no pile and no queue is not an empty pile. This is the
+// queue-aware replacement for `pile != nil && pile.Count == 0` checks
+// (Tower scoring, Search's pile-emptying watcher).
+func (k *Kingdom) pileIsEmpty(id string) bool {
+	if k == nil || id == "" {
+		return false
+	}
+	nid := normalizeSetupID(id)
+	if group, ok := k.orderedGroupOf(nid); ok {
+		return len(k.OrderedQueues[group]) == 0
+	}
+	pile, ok := k.Supply[nid]
+	return ok && pile != nil && pile.Count <= 0
+}
+
+// clearOrderedGroup deletes the queue for group (including an empty
+// tombstone) from OrderedQueues and reports whether it existed and
+// whether it was empty. Clearing a group is how a caller (Divine
+// Wind's re-deal, see cards_risingsun.go) forces InitOrderedPiles to
+// rebuild it: Init skips groups already present in the map, so a
+// stale or tombstoned queue must be deleted first and the member
+// piles re-added to Supply before re-init.
+func (k *Kingdom) clearOrderedGroup(group string) (existed, wasEmpty bool) {
+	if k == nil || len(k.OrderedQueues) == 0 {
+		return false, false
+	}
+	queue, ok := k.OrderedQueues[group]
+	if !ok {
+		return false, false
+	}
+	delete(k.OrderedQueues, group)
+	return true, len(queue) == 0
 }
 
 // candidateSupplyIDs returns the sorted union of Supply pile IDs and
