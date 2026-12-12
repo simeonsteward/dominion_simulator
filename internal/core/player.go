@@ -89,6 +89,13 @@ type Player struct {
 	// lastKingdom is the kingdom association recorded at Turn start for
 	// contexts without a kingdom parameter (shuffle's OnShuffleEffect).
 	lastKingdom *Kingdom
+	// snapshotHook/snapshotIndex are the game-logging fields (see
+	// gamelog.go + docs/game-logging.md): runGame sets snapshotIndex
+	// (0 for p1, 1 for p2) on both players and snapshotHook only when
+	// RunGameWithLog supplies an emit func. Both are zero-value safe:
+	// a nil hook makes Turn's emit point a no-op.
+	snapshotHook  func(TurnSnapshot)
+	snapshotIndex int
 	// DurationMat holds card IDs kept in play across Cleanup (one entry per
 	// kept copy). DurationEffect fires for each entry at Turn start;
 	// Cleanup retains that many copies of each ID in CardsInPlay.
@@ -1217,6 +1224,13 @@ func (p *Player) Turn(opponent *Player, kingdom *Kingdom) {
 	// landscape turn-start step, before CallReserve("turn_start").
 	p.fireTraitTurnStartHandEffects(opponent, kingdom)
 	p.CallReserve("turn_start", opponent, kingdom)
+	// Game logging (see gamelog.go): snapshot after all turn-start
+	// steps above (NextTurn* bonuses, Villagers, DurationEffects,
+	// landscape + trait turn-start effects, Reserve turn_start) and
+	// before any action decision, so HandSize/Actions/Coins reflect
+	// the state the player actually faces. No-op when snapshotHook
+	// is nil (plain RunGame); reads + map copies only, no RNG.
+	p.emitSnapshot("turn_start", kingdom)
 	p.ActionPhase(opponent, kingdom)
 	p.PlayTreasures(opponent, kingdom)
 	p.PurchasePhase(opponent, kingdom)

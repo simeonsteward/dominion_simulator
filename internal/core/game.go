@@ -434,7 +434,31 @@ func applyInheritedTraitSetup(k *Kingdom, players ...*Player) {
 	k.GameState = stateBefore
 }
 
+// RunGame plays one full 2-player game and returns the result from
+// p1's perspective. It is exactly runGame with no snapshot emit func:
+// with logging disabled the game is bit-identical to RunGameWithLog.
 func RunGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorities) (GameResult, error) {
+	return runGame(seed, p1First, p1Priorities, p2Priorities, nil)
+}
+
+// RunGameWithLog is RunGame plus optional per-turn state logging (see
+// gamelog.go and docs/game-logging.md). When emit is non-nil it is
+// called synchronously, in this order: one "game_start" snapshot per
+// player (p1 then p2, after starting decks and setup bonuses, before
+// the first Turn), then one "turn_start" snapshot per Turn taken —
+// including extra turns and Fleet turns, which snapshot through their
+// ordinary Turn calls. A nil emit is exactly RunGame. Snapshots are
+// deep copies; logging never consumes RNG, so the result is identical
+// with and without emit for any well-behaved (non-panicking) callback.
+func RunGameWithLog(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorities, emit SnapshotFunc) (GameResult, error) {
+	return runGame(seed, p1First, p1Priorities, p2Priorities, emit)
+}
+
+// runGame is the shared implementation behind RunGame (emit == nil)
+// and RunGameWithLog. The snapshot wiring below sets only plain fields
+// (snapshotIndex always, snapshotHook when emit != nil); it allocates
+// and copies maps only at emit points and only when logging.
+func runGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorities, emit SnapshotFunc) (GameResult, error) {
 	kingdom := NewKingdom(2)
 	// Faithful setup: each game uses 10 chosen Kingdom piles (seeded, so
 	// replays are reproducible) plus basics and required extras (Potion,
@@ -476,6 +500,20 @@ func RunGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorit
 	if kingdom.PileCount("importer") > 0 {
 		p1.Favors += 4
 		p2.Favors += 4
+	}
+	// Game logging (see gamelog.go): record each player's index (used
+	// by the Turn emit point, which cannot know p1 vs p2) and, when an
+	// emit func was supplied, wire it as both players' snapshotHook
+	// and emit the two game_start snapshots (p1, then p2) — after
+	// Initialize/setup bonuses, before the first Turn. With emit == nil
+	// the hook stays nil and nothing below allocates or fires.
+	p1.snapshotIndex = 0
+	p2.snapshotIndex = 1
+	if emit != nil {
+		p1.snapshotHook = emit
+		p2.snapshotHook = emit
+		emit(makeTurnSnapshot(p1, kingdom, "game_start"))
+		emit(makeTurnSnapshot(p2, kingdom, "game_start"))
 	}
 	// Wave-3 turn queue: alternate turns, honouring SkipNextTurn (the
 	// skipped player's turn is dropped without calling Turn, so their
