@@ -47,6 +47,11 @@ package core
 
 func init() { alchemyRegisterCards() }
 
+// Capitalism (HasCoinInText): set only on Action cards whose printed
+// wiki text (Module_<Card>.txt en) contains a +Coin amount such as
+// +[N] (including the split |+|[N] form and "+[N] per ..." scaling).
+// Bare [N] cost references ("costing up to [N]") do not count;
+// Treasures, Victory and other non-Action cards are not flagged.
 func alchemyRegisterCards() {
 	// Potion is a basic Treasure (not a Kingdom card): $4, worth 1 Potion.
 	RegisterCard(&Card{ID: "potion", Name: "Potion", Cost: 4, Types: cardTypes(CardTypeTreasure), Coin: 0, PlayTreasure: func(owner *Player, quantity int) {
@@ -69,7 +74,7 @@ func alchemyRegisterCards() {
 	// unchanged. Wave-3 cleanup discards the live CardsInPlay remainder
 	// after CleanupEffects, so the topdecked Treasure is not also discarded;
 	// cleanup's subsequent Draw(5) normally draws it into the next hand.
-	RegisterCard(&Card{ID: "herbalist", Name: "Herbalist", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "herbalist", Name: "Herbalist", Cost: 2, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Buys += 1
 		owner.Coins += 1
 	}, CleanupEffect: func(owner, opponent *Player, kingdom *Kingdom) {

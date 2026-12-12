@@ -30,6 +30,9 @@ const (
 	CardTypeWay       CardType = "Way"
 	CardTypeProphecy  CardType = "Prophecy"
 	CardTypeTrait     CardType = "Trait"
+	CardTypeSpirit    CardType = "Spirit"
+	CardTypeZombie    CardType = "Zombie"
+	CardTypeCastle    CardType = "Castle"
 )
 
 type GameResult int

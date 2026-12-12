@@ -40,7 +40,7 @@ func registerProsperityCards() {
 	// The simplified effect below (+$1 when a card is trashed now,
 	// no mat accumulation / future per-token coins) is kept as the
 	// documented approximation.
-	RegisterCard(&Card{ID: "trade_route", Name: "Trade Route", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "trade_route", HasCoinInText: true, Name: "Trade Route", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Buys += 1
 		trash := owner.chooseTrashFromHand(opponent, kingdom, true)
 		if trash != "" {
@@ -102,15 +102,40 @@ func registerProsperityCards() {
 		owner.Discard = append(owner.Discard[:idx], owner.Discard[idx+1:]...)
 		owner.Deck = append([]string{gainedID}, owner.Deck...)
 	}})
-	RegisterCard(&Card{ID: "bishop", Name: "Bishop", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	// Bishop (module text): "+$1, +1 VP. Trash a card from your hand.
+	// +1 VP per $2 it costs (rounded down). Each other player may trash
+	// a card from their hand." Owner part is mandatory (the +$1/+1VP
+	// are granted even with an empty hand). Opponent part (Phase 6B):
+	// consulted on the OPPONENT via MayDo("bishop", default true) --
+	// with no entry the opponent trashes their weakest/priority pick
+	// (chooseTrashFromHand, beneficial=true) as before for the owner;
+	// a deny leaves their hand untouched. Bishop is NOT an Attack
+	// (printed types: Action only), so AttackBlocked does not guard
+	// the opponent part. On a successful opponent trash they get
+	// +1 VP and +$1 per $1 of the trashed card's printed Cost (module
+	// text; the FAQ's token note only restricts VP *tokens* to the
+	// Bishop player — opponents' VP is tracked via VPTokens here,
+	// indistinguishable in VP totals).
+	RegisterCard(&Card{ID: "bishop", HasCoinInText: true, Name: "Bishop", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 1
 		owner.VPTokens += 1
 		trash := owner.chooseTrashFromHand(opponent, kingdom, true)
 		if trash != "" && owner.TrashCardFromHand(kingdom, trash, 1) {
 			owner.VPTokens += MustCard(trash).Cost / 2
 		}
+		if opponent == nil || kingdom == nil {
+			return
+		}
+		if !opponent.MayDo("bishop", owner, kingdom, true) {
+			return
+		}
+		oppTrash := opponent.chooseTrashFromHand(owner, kingdom, true)
+		if oppTrash != "" && opponent.TrashCardFromHand(kingdom, oppTrash, 1) {
+			opponent.Coins += MustCard(oppTrash).Cost
+			opponent.VPTokens += 1
+		}
 	}})
-	RegisterCard(&Card{ID: "monument", Name: "Monument", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "monument", HasCoinInText: true, Name: "Monument", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 		owner.VPTokens += 1
 	}})
@@ -124,7 +149,7 @@ func registerProsperityCards() {
 		owner.Actions += 2
 		owner.Buys += 1
 	}})
-	RegisterCard(&Card{ID: "city", Name: "City", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "city", HasCoinInText: true, Name: "City", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 2
 		empties := emptyPileCount(kingdom)
@@ -162,7 +187,7 @@ func registerProsperityCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "mountebank", Name: "Mountebank", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "mountebank", HasCoinInText: true, Name: "Mountebank", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		if AttackBlocked(opponent) {
 			return
@@ -174,7 +199,7 @@ func registerProsperityCards() {
 			_ = opponent.Gain(kingdom, "copper", 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "rabble", Name: "Rabble", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "rabble", Name: "Rabble", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
 		owner.Draw(3)
 		if AttackBlocked(opponent) {
 			return
@@ -193,7 +218,7 @@ func registerProsperityCards() {
 			opponent.Deck = append([]string{kept[i]}, opponent.Deck...)
 		}
 	}})
-	RegisterCard(&Card{ID: "vault", Name: "Vault", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "vault", HasCoinInText: true, Name: "Vault", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(2)
 		// Wave-5 choice policy: discard any number of cards, +$1 per
 		// card discarded. The amount is queried after the draw with
@@ -215,7 +240,15 @@ func registerProsperityCards() {
 			}
 			owner.Coins += 1
 		}
-		if totalInHand(opponent) >= 2 {
+		// Opponent part (module text): "Each other player may discard
+		// 2 cards, to draw a card." Phase 6B: the may is
+		// MayDo("vault", default true) consulted on the OPPONENT
+		// before the discard pair; a deny means no discard and no
+		// draw for them. Caveat (documented same-key collision): the
+		// owner's own discard amount above also uses the "vault" key
+		// (ChooseAmount), so a strategy cannot independently key the
+		// two Vault decisions by card ID alone.
+		if opponent != nil && totalInHand(opponent) >= 2 && opponent.MayDo("vault", owner, kingdom, true) {
 			id1 := chooseDiscardCard(opponent, owner, kingdom, false)
 			id2 := chooseDiscardCard(opponent, owner, kingdom, false)
 			if id1 != "" && id2 != "" && opponent.DiscardCardFromHand(id1, 1) && opponent.DiscardCardFromHand(id2, 1) {
@@ -242,7 +275,7 @@ func registerProsperityCards() {
 			owner.Discard = append(owner.Discard, revealed...)
 		}
 	}})
-	RegisterCard(&Card{ID: "goons", Name: "Goons", Cost: 6, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "goons", HasCoinInText: true, Name: "Goons", Cost: 6, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Buys += 1
 		owner.Coins += 2
 		if AttackBlocked(opponent) {
@@ -255,7 +288,7 @@ func registerProsperityCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "grand_market", Name: "Grand Market", Cost: 6, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "grand_market", HasCoinInText: true, Name: "Grand Market", Cost: 6, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Buys += 1
@@ -313,7 +346,7 @@ func registerProsperityCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "peddler", Name: "Peddler", Cost: 8, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "peddler", HasCoinInText: true, Name: "Peddler", Cost: 8, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Coins += 1

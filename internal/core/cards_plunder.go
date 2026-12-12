@@ -33,24 +33,37 @@ import "sort"
 //   - Events (15) are registered as CardTypeEvent cards with
 //     EventEffect (see the Events section at the bottom).
 //
-// Traits (15) — deliberately NOT registered (documented decision):
+// Traits (15) — registered (Wave 6; texts verified against
+// .wiki-cache/modules/Module_<Trait>.txt, roster Module_Trait.txt):
 //   Cheap, Cursed, Fated, Fawning, Friendly, Hasty, Inherited,
 //   Inspiring, Nearby, Patient, Pious, Reckless, Rich, Shy, Tireless.
-//   A Trait is a pile-modifying setup card: at setup it is attached to
-//   one Kingdom pile for the whole game (cost modifiers, "when you
-//   gain this pile ..." riders, start-of-turn effects, etc.). No
-//   engine assignment exists (setup.go selects Kingdom piles but has
-//   no trait-to-pile attachment, and no hook reads such an attachment).
-//   Registering traits as CardTypeLandmark stand-ins was rejected:
-//   they would pollute the registry, appear in landscape listings,
-//   and still apply no effect (pile-skip in KingdomPileIDs works for
-//   Landmarks, but LandmarkVP/scoring and setup would misread them).
-//   Deferred wiring needed: (1) setup assigns each trait to a pillaged
-//   Kingdom pile and records it (e.g. Kingdom.TraitByPile), (2) cost
-//   calculation reads pile traits, (3) per-trait hooks (on-gain,
-//   start-of-turn, in-play) fire from the shared engine hooks. Until
-//   then no trait effect is applied anywhere below; this list is the
-//   authoritative roster for that future wiring.
+//   All cost $0 and carry CardTypeTrait only: Kingdom.Initialize
+//   (supply.go) and KingdomPileIDs (setup.go) both skip Trait cards,
+//   so they get no supply pile and no selection slot, and
+//   selectTraitsForGame (game.go) attaches at most 2 to distinct
+//   Action/Treasure Kingdom piles via Kingdom.Traits. Implemented
+//   here: Cheap (TraitCostMod -1), and TraitGainEffect for Cursed,
+//   Hasty, Nearby, Pious (MayDo-gated) and Rich (see the Traits
+//   section at the bottom for the per-trait mapping). The other
+//   nine (Fated, Fawning, Friendly, Inherited, Inspiring, Patient,
+//   Reckless, Shy, Tireless) are registered with nil effect fields —
+//   documented deferrals, not partial fakes: their texts need
+//   dispatch Wave 6 does not provide (trait-aware shuffle /
+//   turn-start / cleanup-hand steps, Watch* hooks on the traited
+//   cards or a trait watcher zone, a setup replacement), because
+//   trait cards sit in no watcher zone (CardsInPlay / DurationMat /
+//   TavernMat / Hand / Projects / Landscapes — observers.go) and
+//   never enter Kingdom.Landscapes. TraitBuyEffect is nil on all 15
+//   (no Plunder trait text is buy-triggered; module-verified).
+//
+// HasCoinInText (Wave 6 / Capitalism): set inline on the 34 Plunder
+// Kingdom/Loot cards whose module text.en contains a +$ amount
+// (|+|[$] or |+[$]|) or a worth-$ value ([!$]) — the exact ID list
+// is pinned by TestPlunderHasCoinInTextList. Capitalism's
+// play-as-Treasure path only consumes the flag on non-Treasure
+// Actions (player.go playAsTreasure / PlayTreasures), so the
+// Treasure/Loot flags are inert there; they record the printed-text
+// coin grant the flag names.
 //
 // Engine approximations (card text itself is implemented as exactly as the
 // available API allows; see per-card comments):
@@ -427,6 +440,78 @@ func plunderSpellScrollEffect(owner, opponent *Player, kingdom *Kingdom) {
 	}
 }
 
+// plunderSetAsideGained moves one just-gained copy of gainedID into
+// the owner's SetAside zone (Hasty's "set it aside"). Destination
+// heuristic mirrors TopdeckGainedCard / risingsunSetAsideGained: the
+// gained copy is located in discard (usual Gain), hand (GainToHand),
+// on top of the deck (GainToTopDeck or a watcher topdecking it), or
+// Exile (GainToExile), in that order; if it is already in SetAside
+// (a watcher moved it there) it counts as set aside without a second
+// copy. Cards ownership is unchanged. Returns false when no copy
+// can be located (e.g. a watcher returned it to its pile), in which
+// case Hasty sets nothing aside.
+func plunderSetAsideGained(owner *Player, gainedID string) bool {
+	if owner == nil || !IsCard(gainedID) {
+		return false
+	}
+	for i := len(owner.Discard) - 1; i >= 0; i-- {
+		if owner.Discard[i] == gainedID {
+			owner.Discard = append(owner.Discard[:i], owner.Discard[i+1:]...)
+			owner.SetAside = append(owner.SetAside, gainedID)
+			return true
+		}
+	}
+	if owner.Hand[gainedID] > 0 {
+		return owner.SetAsideFromHand(gainedID)
+	}
+	if len(owner.Deck) > 0 && owner.Deck[0] == gainedID {
+		owner.Deck = owner.Deck[1:]
+		owner.SetAside = append(owner.SetAside, gainedID)
+		return true
+	}
+	for i, id := range owner.Exile {
+		if id == gainedID {
+			owner.Exile = append(owner.Exile[:i], owner.Exile[i+1:]...)
+			owner.SetAside = append(owner.SetAside, gainedID)
+			return true
+		}
+	}
+	for _, id := range owner.SetAside {
+		if id == gainedID {
+			return true // already set aside by a watcher
+		}
+	}
+	return false
+}
+
+// plunderPopHastySetAside removes and returns the first SetAside
+// entry belonging to a pending Hasty play: a card whose pile is
+// traited Hasty in this kingdom. With a nil kingdom the trait
+// cannot be checked, so the first Action/Treasure set-aside entry
+// is taken instead (documented fallback for direct calls). The
+// shared, ungrouped SetAside remains a collision risk with the
+// Cage/Grotto/Quartermaster stores in this file (see their
+// comments): a Hasty card consumed by one of those effects before
+// its turn start simply fails to pop here.
+func plunderPopHastySetAside(owner *Player, kingdom *Kingdom) (string, bool) {
+	if owner == nil {
+		return "", false
+	}
+	for i, id := range owner.SetAside {
+		matched := false
+		if kingdom == nil {
+			matched = IsCard(id) && (MustCard(id).HasType(CardTypeAction) || MustCard(id).HasType(CardTypeTreasure))
+		} else if traitID, ok := kingdom.TraitOf(id); ok && traitID == "hasty" {
+			matched = true
+		}
+		if matched {
+			owner.SetAside = append(owner.SetAside[:i], owner.SetAside[i+1:]...)
+			return id, true
+		}
+	}
+	return "", false
+}
+
 // plunderPickActionFromHand picks a heuristic Action from hand:
 // first ActionPlayPriority entry held whose condition holds, else
 // the highest-cost Action in hand (ties by ID).
@@ -666,7 +751,7 @@ func registerPlunderCards() {
 	// the highest-cost available Duration, ties by ID); the +$2 branch
 	// is taken only when no Duration card can be gained (or with a nil
 	// kingdom), and then Cabin Boy is not trashed.
-	RegisterCard(&Card{ID: "cabin_boy", Name: "Cabin Boy", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "cabin_boy", Name: "Cabin Boy", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeDuration), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions++
 		plunderAppendDurationMat(owner, "cabin_boy", 1)
@@ -807,7 +892,7 @@ func registerPlunderCards() {
 	// the DurationMat (its real position while awaiting the trigger)
 	// and DurationEffect simply expires it at the start of the next
 	// turn. Command type is now recorded (CardTypeCommand exists).
-	RegisterCard(&Card{ID: "flagship", Name: "Flagship", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeDuration, CardTypeCommand), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "flagship", Name: "Flagship", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeDuration, CardTypeCommand), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 		plunderAppendDurationMat(owner, "flagship", 1)
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
@@ -818,7 +903,7 @@ func registerPlunderCards() {
 	// deck. You may play a Treasure from them. Put the rest back in any
 	// order. Choice: play the revealed Treasure worth the most coins,
 	// if any; the rest go back on top in reveal order.
-	RegisterCard(&Card{ID: "fortune_hunter", Name: "Fortune Hunter", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "fortune_hunter", Name: "Fortune Hunter", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		revealed := revealTopNCards(owner, 3)
 		playIdx := -1
@@ -853,7 +938,7 @@ func registerPlunderCards() {
 	// window), so a future per-play hook or AttackBlocked-style check
 	// can key off DurationMat presence; DurationEffect just expires
 	// the entry (wiki FAQ: Frigate does nothing at start of next turn).
-	RegisterCard(&Card{ID: "frigate", Name: "Frigate", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeDuration, CardTypeAttack), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "frigate", Name: "Frigate", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeDuration, CardTypeAttack), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 3
 		plunderAppendDurationMat(owner, "frigate", 1)
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
@@ -911,7 +996,7 @@ func registerPlunderCards() {
 	// Action you play this turn, if it gave you +$, +$1. Approximation:
 	// the conditional bonus depends on the next Action played and has
 	// no hook; omitted.
-	RegisterCard(&Card{ID: "harbor_village", Name: "Harbor Village", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "harbor_village", Name: "Harbor Village", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 2
 	}})
@@ -1007,7 +1092,7 @@ func registerPlunderCards() {
 	// is only in CardsInPlay during the turn it was played, so the
 	// "this turn" window is automatic. Treasures gained by the played
 	// Treasure's own effect do not chain (hookDepth guard).
-	RegisterCard(&Card{ID: "mining_road", Name: "Mining Road", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "mining_road", Name: "Mining Road", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Actions++
 		owner.Buys++
 		owner.Coins += 2
@@ -1095,7 +1180,7 @@ func registerPlunderCards() {
 	// pile-emptying gain per watcher, so multiple pending Searches
 	// gain one Loot each on successive pile-emptyings rather than all
 	// on the first (documented approximation).
-	RegisterCard(&Card{ID: "search", Name: "Search", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "search", Name: "Search", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeDuration), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 		plunderAppendDurationMat(owner, "search", 1)
 	}, WatchGainEffect: func(owner, _ *Player, kingdom *Kingdom, gainedID string) {
@@ -1124,7 +1209,7 @@ func registerPlunderCards() {
 	// (curse, estate, copper, duchy, then lowest cost), through
 	// TrashCardFromHand. Note trashing a Jewelled Egg this way misses
 	// its Loot under the hookDepth guard (we are inside a watcher).
-	RegisterCard(&Card{ID: "secluded_shrine", Name: "Secluded Shrine", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "secluded_shrine", Name: "Secluded Shrine", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins++
 		plunderAppendDurationMat(owner, "secluded_shrine", 1)
 	}, WatchGainEffect: func(owner, other *Player, kingdom *Kingdom, gainedID string) {
@@ -1175,7 +1260,7 @@ func registerPlunderCards() {
 	// of your turn, gain a card from the trash costing up to $6" (which
 	// applies while Shaman is in the game, not per copy in play) has no
 	// start-of-turn hook and is not modelled.
-	RegisterCard(&Card{ID: "shaman", Name: "Shaman", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "shaman", Name: "Shaman", Cost: 2, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Actions++
 		owner.Coins++
 		for _, id := range []string{"curse", "estate"} {
@@ -1263,7 +1348,7 @@ func registerPlunderCards() {
 	// flag/repeat per turn, and a $5 gain on the intervening opponent
 	// turn also flags a repeat (the hook cannot tell whose turn it
 	// is; such gains are usually Curses, cost 0).
-	RegisterCard(&Card{ID: "taskmaster", Name: "Taskmaster", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "taskmaster", Name: "Taskmaster", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Actions++
 		owner.Coins++
 	}, WatchGainEffect: func(owner, other *Player, _ *Kingdom, gainedID string) {
@@ -1320,7 +1405,7 @@ func registerPlunderCards() {
 	// fires once per gain event, so several Abundances played at once
 	// trigger on successive Action gains rather than all on the first
 	// (documented approximation).
-	RegisterCard(&Card{ID: "abundance", Name: "Abundance", Cost: 4, Types: cardTypes(CardTypeTreasure, CardTypeDuration), Coin: 0, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "abundance", Name: "Abundance", Cost: 4, Types: cardTypes(CardTypeTreasure, CardTypeDuration), Coin: 0, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		plunderAppendDurationMat(owner, "abundance", quantity)
 	}, WatchGainEffect: func(owner, other *Player, _ *Kingdom, gainedID string) {
 		if other != owner || !IsCard(gainedID) || !MustCard(gainedID).HasType(CardTypeAction) {
@@ -1339,7 +1424,7 @@ func registerPlunderCards() {
 	// after firing). When you gain this, play it: not tracked (the
 	// self OnGainEffect would have to move the copy from wherever it
 	// was gained into play; left documented rather than half-done).
-	RegisterCard(&Card{ID: "buried_treasure", Name: "Buried Treasure", Cost: 5, Types: cardTypes(CardTypeTreasure, CardTypeDuration), Coin: 0, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "buried_treasure", Name: "Buried Treasure", Cost: 5, Types: cardTypes(CardTypeTreasure, CardTypeDuration), Coin: 0, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		plunderAppendDurationMat(owner, "buried_treasure", quantity)
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Buys++
@@ -1435,7 +1520,7 @@ func registerPlunderCards() {
 	// TrashCardFromHand, so trashing a Jewelled Egg here gains a Loot
 	// via its OnTrashEffect; with a nil kingdom (direct
 	// PlayTreasureFromHand) it falls back to a manual trash.
-	RegisterCard(&Card{ID: "crucible", Name: "Crucible", Cost: 4, Types: cardTypes(CardTypeTreasure), Coin: 0, PlayTreasureFull: func(owner, _ *Player, kingdom *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "crucible", Name: "Crucible", Cost: 4, Types: cardTypes(CardTypeTreasure), Coin: 0, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, kingdom *Kingdom, quantity int) {
 		for i := 0; i < quantity; i++ {
 			best := ""
 			bestCost := -1
@@ -1473,7 +1558,7 @@ func registerPlunderCards() {
 	// Wave-5: left on this duplicate-discard heuristic per the Plunder
 	// inventory — the may and the which-duplicate pick are intertwined
 	// in one heuristic and no MayDo gate is wired here.
-	RegisterCard(&Card{ID: "figurine", Name: "Figurine", Cost: 5, Types: cardTypes(CardTypeTreasure), Coin: 0, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "figurine", Name: "Figurine", Cost: 5, Types: cardTypes(CardTypeTreasure), Coin: 0, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Draw(2 * quantity)
 		for i := 0; i < quantity; i++ {
 			dup := ""
@@ -1498,7 +1583,7 @@ func registerPlunderCards() {
 	// next turn, +$2. When you gain this, you may play an Action card
 	// from your hand. Approximation: the "now" branch is always taken
 	// (so no DurationMat entry); the when-gain clause is not tracked.
-	RegisterCard(&Card{ID: "gondola", Name: "Gondola", Cost: 4, Types: cardTypes(CardTypeTreasure, CardTypeDuration), Coin: 0, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "gondola", Name: "Gondola", Cost: 4, Types: cardTypes(CardTypeTreasure, CardTypeDuration), Coin: 0, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Coins += 2 * quantity
 	}})
 
@@ -1509,7 +1594,7 @@ func registerPlunderCards() {
 	// that bypass TrashCardFromHand (nil-kingdom fallbacks) do not.
 	// (If the Loot gained is Doubloons, its Gold is suppressed by the
 	// hookDepth guard; see plunderGainLoot.)
-	RegisterCard(&Card{ID: "jewelled_egg", Name: "Jewelled Egg", Cost: 2, Types: cardTypes(CardTypeTreasure), Coin: 1, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "jewelled_egg", Name: "Jewelled Egg", Cost: 2, Types: cardTypes(CardTypeTreasure), Coin: 1, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Coins += quantity
 		owner.Buys += quantity
 	}, OnTrashEffect: func(owner, _ *Player, kingdom *Kingdom) {
@@ -1553,7 +1638,7 @@ func registerPlunderCards() {
 	// Pendant $5, Treasure: +$1 per differently named Treasure you have
 	// in play. Pendant itself counts (it is in play once played; the
 	// engine runs the treasure effect before appending it to CardsInPlay).
-	RegisterCard(&Card{ID: "pendant", Name: "Pendant", Cost: 5, Types: cardTypes(CardTypeTreasure), Coin: 0, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "pendant", Name: "Pendant", Cost: 5, Types: cardTypes(CardTypeTreasure), Coin: 0, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		seen := map[string]bool{"pendant": true}
 		for _, id := range owner.CardsInPlay {
 			if IsCard(id) && MustCard(id).HasType(CardTypeTreasure) {
@@ -1571,7 +1656,7 @@ func registerPlunderCards() {
 	// TrashCardFromHand when a kingdom is present (so a trashed
 	// Jewelled Egg also gains a Loot via OnTrashEffect); the Loot-to-
 	// hand gain needs a kingdom and is skipped on nil-kingdom calls.
-	RegisterCard(&Card{ID: "pickaxe", Name: "Pickaxe", Cost: 5, Types: cardTypes(CardTypeTreasure), Coin: 1, PlayTreasureFull: func(owner, _ *Player, kingdom *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "pickaxe", Name: "Pickaxe", Cost: 5, Types: cardTypes(CardTypeTreasure), Coin: 1, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, kingdom *Kingdom, quantity int) {
 		owner.Coins += quantity
 		for i := 0; i < quantity; i++ {
 			best := ""
@@ -1608,7 +1693,7 @@ func registerPlunderCards() {
 	// (DurationMat/DurationEffect draws first, then the optional
 	// trash — wiki FAQ order — heuristic: trash a Curse/Estate if
 	// held, through TrashCardFromHand).
-	RegisterCard(&Card{ID: "rope", Name: "Rope", Cost: 4, Types: cardTypes(CardTypeTreasure, CardTypeDuration), Coin: 1, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "rope", Name: "Rope", Cost: 4, Types: cardTypes(CardTypeTreasure, CardTypeDuration), Coin: 1, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Coins += quantity
 		owner.Buys += quantity
 		plunderAppendDurationMat(owner, "rope", quantity)
@@ -1633,7 +1718,7 @@ func registerPlunderCards() {
 
 	// Sack of Loot $6, Treasure: worth $1, +1 Buy, gain a Loot (to
 	// discard, per Loot rules; skipped on nil-kingdom calls).
-	RegisterCard(&Card{ID: "sack_of_loot", Name: "Sack of Loot", Cost: 6, Types: cardTypes(CardTypeTreasure), Coin: 1, PlayTreasureFull: func(owner, _ *Player, kingdom *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "sack_of_loot", Name: "Sack of Loot", Cost: 6, Types: cardTypes(CardTypeTreasure), Coin: 1, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, kingdom *Kingdom, quantity int) {
 		owner.Coins += quantity
 		owner.Buys += quantity
 		for i := 0; i < quantity && kingdom != nil; i++ {
@@ -1707,7 +1792,7 @@ func registerPlunderCards() {
 	// Amphora $7*, Treasure-Duration-Loot: either now or at the start of
 	// your next turn, +1 Buy and +$3. Approximation: the "now" branch
 	// is always taken (so no DurationMat entry).
-	RegisterCard(&Card{ID: "amphora", Name: "Amphora", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeDuration, CardTypeLoot), Coin: 0, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "amphora", Name: "Amphora", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeDuration, CardTypeLoot), Coin: 0, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Buys += quantity
 		owner.Coins += 3 * quantity
 	}})
@@ -1716,7 +1801,7 @@ func registerPlunderCards() {
 	// a Gold — now a real OnGainEffect (Gain/GainToHand/GainToTopDeck/
 	// GainToExile dispatch it; nested gains inside another hook are
 	// suppressed by the hookDepth guard, see plunderGainLoot).
-	RegisterCard(&Card{ID: "doubloons", Name: "Doubloons", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "doubloons", Name: "Doubloons", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 	}, OnGainEffect: func(owner, _ *Player, kingdom *Kingdom) {
 		if kingdom != nil {
@@ -1729,7 +1814,7 @@ func registerPlunderCards() {
 	// DurationMat/DurationEffect, persistent: the DurationEffect
 	// grants +$1/+1 Buy every turn and deliberately does NOT remove
 	// its mat entry, so the copy stays in play forever (wiki FAQ).
-	RegisterCard(&Card{ID: "endless_chalice", Name: "Endless Chalice", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeDuration, CardTypeLoot), Coin: 1, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "endless_chalice", Name: "Endless Chalice", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeDuration, CardTypeLoot), Coin: 1, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Coins += quantity
 		owner.Buys += quantity
 		plunderAppendDurationMat(owner, "endless_chalice", quantity)
@@ -1741,7 +1826,7 @@ func registerPlunderCards() {
 
 	// Figurehead $7*, Treasure-Duration-Loot: worth $3. At the start of
 	// your next turn, +2 Cards (DurationMat/DurationEffect).
-	RegisterCard(&Card{ID: "figurehead", Name: "Figurehead", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeDuration, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "figurehead", Name: "Figurehead", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeDuration, CardTypeLoot), Coin: 3, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 		plunderAppendDurationMat(owner, "figurehead", quantity)
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
@@ -1752,7 +1837,7 @@ func registerPlunderCards() {
 	// Hammer $7*, Treasure-Loot: worth $3, gain a card costing up to
 	// $4 (not optional; choice via ChooseGainUpToCost, Loot
 	// excluded). Skipped on nil-kingdom calls.
-	RegisterCard(&Card{ID: "hammer", Name: "Hammer", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, opponent *Player, kingdom *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "hammer", Name: "Hammer", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, HasCoinInText: true, PlayTreasureFull: func(owner, opponent *Player, kingdom *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 		for i := 0; i < quantity && kingdom != nil; i++ {
 			if gain := ChooseGainUpToCost(owner, opponent, kingdom, 4, GainOptions{Accept: func(c *Card) bool { return !plunderIsLoot(c.ID) }}); gain != "" {
@@ -1771,7 +1856,7 @@ func registerPlunderCards() {
 	// it landed (see TopdeckGainedCard for the destination
 	// heuristic). Cards gained to the top of the deck already need
 	// no move.
-	RegisterCard(&Card{ID: "insignia", Name: "Insignia", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "insignia", Name: "Insignia", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 	}, WatchGainEffect: func(owner, other *Player, _ *Kingdom, gainedID string) {
 		if other != owner || !IsCard(gainedID) {
@@ -1789,7 +1874,7 @@ func registerPlunderCards() {
 	// the retained in-play copy to the bottom of the deck — Deck[0]
 	// is the top, so append is the bottom — instead of discarding it
 	// at Cleanup).
-	RegisterCard(&Card{ID: "jewels", Name: "Jewels", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeDuration, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "jewels", Name: "Jewels", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeDuration, CardTypeLoot), Coin: 3, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 		owner.Buys += quantity
 		plunderAppendDurationMat(owner, "jewels", quantity)
@@ -1809,7 +1894,7 @@ func registerPlunderCards() {
 	// the +1 Buy/+$3 branch is taken. Choice heuristic (documented):
 	// always play from discard when possible, even when +$3 might be
 	// better; per-copy quantity loop like other treasures.
-	RegisterCard(&Card{ID: "orb", Name: "Orb", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 0, PlayTreasureFull: func(owner, opponent *Player, kingdom *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "orb", Name: "Orb", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 0, HasCoinInText: true, PlayTreasureFull: func(owner, opponent *Player, kingdom *Kingdom, quantity int) {
 		for i := 0; i < quantity; i++ {
 			best := ""
 			bestCost := -1
@@ -1845,7 +1930,7 @@ func registerPlunderCards() {
 	// card from your hand. Choice approximation: trashes a
 	// Curse/Estate if held (through TrashCardFromHand when a kingdom
 	// is present, else manual fallback); otherwise declined.
-	RegisterCard(&Card{ID: "prize_goat", Name: "Prize Goat", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, _ *Player, kingdom *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "prize_goat", Name: "Prize Goat", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, kingdom *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 		owner.Buys += quantity
 		for i := 0; i < quantity; i++ {
@@ -1870,7 +1955,7 @@ func registerPlunderCards() {
 	// aside a card from your hand face down; put it into your hand at
 	// end of turn. Approximation: discard one card now (set-aside
 	// stand-in) and return it next turn via NextTurnCards.
-	RegisterCard(&Card{ID: "puzzle_box", Name: "Puzzle Box", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "puzzle_box", Name: "Puzzle Box", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 		owner.Buys += quantity
 		for i := 0; i < quantity; i++ {
@@ -1885,7 +1970,7 @@ func registerPlunderCards() {
 	// order. Choice approximation: discard only Curses and
 	// Victory-only cards (the usual discards); keep everything else on
 	// top in reveal order.
-	RegisterCard(&Card{ID: "sextant", Name: "Sextant", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "sextant", Name: "Sextant", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 		owner.Buys += quantity
 		for i := 0; i < quantity; i++ {
@@ -1909,7 +1994,7 @@ func registerPlunderCards() {
 	// this engine never invokes reactions, and the shared
 	// AttackBlocked helper (mechanics.go, out of scope here) does not
 	// check for Shield in hand, so Plunder attacks are not Shield-blocked.
-	RegisterCard(&Card{ID: "shield", Name: "Shield", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeReaction, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "shield", Name: "Shield", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeReaction, CardTypeLoot), Coin: 3, HasCoinInText: true, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 		owner.Buys += quantity
 	}})
@@ -1942,7 +2027,7 @@ func registerPlunderCards() {
 	// an Action from your hand", not "play as if from hand spending
 	// an Action" — direct invocation is required because
 	// PlayActionFromHand demands Actions >= 1 and consumes one).
-	RegisterCard(&Card{ID: "staff", Name: "Staff", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, opponent *Player, kingdom *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "staff", Name: "Staff", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, HasCoinInText: true, PlayTreasureFull: func(owner, opponent *Player, kingdom *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 		owner.Buys += quantity
 		for i := 0; i < quantity; i++ {
@@ -1957,7 +2042,7 @@ func registerPlunderCards() {
 	// NOTE the phase prompt's "down to 3 if you have a Treasure in
 	// play" is NOT the card: wiki/rulebook text is unconditional
 	// discard-down-to-4 (verified 2026-12-11). AttackBlocked-guarded.
-	RegisterCard(&Card{ID: "sword", Name: "Sword", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeAttack, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, opponent *Player, kingdom *Kingdom, quantity int) {
+	RegisterCard(&Card{ID: "sword", Name: "Sword", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeAttack, CardTypeLoot), Coin: 3, HasCoinInText: true, PlayTreasureFull: func(owner, opponent *Player, kingdom *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 		owner.Buys += quantity
 		if opponent != nil && kingdom != nil && !AttackBlocked(opponent) {
@@ -2239,6 +2324,266 @@ func registerPlunderCards() {
 		}
 	}})
 
-	// Traits: intentionally not registered — see the file header for
-	// the roster (Cheap ... Tireless) and the deferred setup wiring.
+	// --- Traits (15, Wave 6; module-verified texts/costs) ---
+	// Registered with CardTypeTrait only and Cost 0: traits are never
+	// bought or gained, Kingdom.Initialize skips them (no supply
+	// pile), KingdomPileIDs skips them (no selection slot), and
+	// selectTraitsForGame may attach up to 2 of them to distinct
+	// Action/Treasure Kingdom piles (Kingdom.Traits, pile -> trait).
+	// TraitGainEffect fires once per copy gained FROM THE TRAITED
+	// PILE, after the gained card's OnGainEffect and watchers, with
+	// nested gains landing but their hooks suppressed by the shared
+	// hookDepth guard (see fireTraitGain, supply.go). TraitBuyEffect
+	// is nil on all 15: no Plunder trait text is buy-triggered
+	// (module-verified). The nine documented deferrals below keep
+	// every effect field nil — registering a Watch*/Cleanup*/etc.
+	// field on a trait card would never fire, because observers.go
+	// scans only CardsInPlay/DurationMat/TavernMat/Hand/Projects
+	// (per player) and Kingdom.Landscapes (shared), and trait cards
+	// are in none of those zones (they live only in Kingdom.Traits).
+	// Implementing them needs a future wave's dispatch (named per
+	// trait) or Watch*/Cleanup* fields on the traited cards
+	// themselves checking TraitOf — edits outside this file.
+
+	// Cheap (module: "Cheap cards cost [1] less."): the pile's coin
+	// cost is reduced by $1 for the whole game. Kingdom.EffectiveCost
+	// applies TraitCostMod to the coin cost only (Potion/Debt
+	// unchanged), clamped at $0, and PurchasePhase/chooseBuyUpToCost/
+	// the gain pickers already compare against EffectiveCost.
+	RegisterCard(&Card{ID: "cheap", Name: "Cheap", Cost: 0, Types: cardTypes(CardTypeTrait), TraitCostMod: -1})
+
+	// Cursed (module: "When you gain a Cursed card, gain a Loot and a
+	// Curse."; FAQ: no Curses left still gains the Loot):
+	// TraitGainEffect gains a Loot (plunderGainLoot; to discard, per
+	// Loot rules) then a Curse, in printed order. Both gains land
+	// inside the trait hook, so their OnGain/Watch/Trait hooks are
+	// suppressed by hookDepth (a Loot gained this way that is
+	// Doubloons does not gain its Gold) — the documented guard cost.
+	RegisterCard(&Card{ID: "cursed", Name: "Cursed", Cost: 0, Types: cardTypes(CardTypeTrait), TraitGainEffect: func(owner, _ *Player, kingdom *Kingdom, _ string) {
+		if owner == nil || kingdom == nil {
+			return
+		}
+		plunderGainLoot(owner, kingdom, false)
+		_ = owner.Gain(kingdom, "curse", 1)
+	}})
+
+	// Fated (module: "When shuffling, you may look through the cards
+	// and reveal Fated cards to put them on the top or bottom.") —
+	// DEFERRED, no effect fields set. Missing dispatch: a
+	// trait-aware shuffle step. The only shuffle hook
+	// (OnShuffleEffect, landscapes.go) runs for owned Projects
+	// only, and Fated needs the choice made while shuffling the
+	// other cards normally (post-shuffle top/bottom placement of
+	// revealed Fated cards would also be an approximation). A
+	// future wave needs shuffle() to scan Kingdom.Traits values
+	// (its kingdom is only p.lastKingdom, and may be nil).
+	RegisterCard(&Card{ID: "fated", Name: "Fated", Cost: 0, Types: cardTypes(CardTypeTrait)})
+
+	// Fawning (module: "When you gain a Province, gain a Fawning
+	// card."; FAQ: mandatory) — DEFERRED, no effect fields set.
+	// The trigger is gaining a Province anywhere, not gaining from
+	// the traited pile, so TraitGainEffect (which fires only for
+	// the traited pile — and Province, a Basic pile, can never be
+	// traited) cannot express it. The Wave-6 checklist's route —
+	// a WatchGainEffect on the Province card checking Kingdom.Traits
+	// values for "fawning", then gaining that pile — lives in the
+	// Province registration (cards_base.go), outside this phase's
+	// files, and a WatchGainEffect on this trait card itself would
+	// never fire (no watcher zone contains trait cards; see the
+	// section header). Needs either that shared edit or a trait
+	// watcher zone in observers.go (Wave-7 core item).
+	RegisterCard(&Card{ID: "fawning", Name: "Fawning", Cost: 0, Types: cardTypes(CardTypeTrait)})
+
+	// Friendly (module: "At the start of your Clean-up phase, you
+	// may discard a Friendly card to gain a Friendly card."; FAQ:
+	// one per turn this way) — DEFERRED, no effect fields set.
+	// Missing dispatch: a cleanup-start hand step that scans the
+	// hand for cards whose pile is traited Friendly. CleanupEffect
+	// fires per in-play copy only, cleanup's automatic hand discard
+	// fires no discard hooks, and WatchDiscardEffect on this trait
+	// card would never fire (no watcher zone) and would be post-hoc
+	// besides. Needs a shared cleanup-start trait step that
+	// discards one Friendly hand card, then gains another Friendly
+	// card (possibly a different name on a split pile).
+	RegisterCard(&Card{ID: "friendly", Name: "Friendly", Cost: 0, Types: cardTypes(CardTypeTrait)})
+
+	// Hasty (module: "When you gain a Hasty card, set it aside, and
+	// play it at the start of your next turn."): TraitGainEffect
+	// moves the just-gained copy into SetAside (plunderSetAsideGained;
+	// if no copy can be located, nothing is set aside and no token
+	// is appended) and appends one "hasty" DurationMat entry as the
+	// pending-play token. This trait card's DurationEffect — fired
+	// by Turn once per DurationMat entry at the start of the
+	// gainer's next Turn, the engine's standard start-of-turn
+	// dispatch — removes one token and plays one pending Hasty
+	// set-aside card free (no Action consumed, effect-instructed
+	// play; appended to CardsInPlay before its effect, the
+	// PlayCardFromHandFree order): Actions via PlayAction,
+	// Treasures via PlayTreasureFull/PlayTreasure, anything else
+	// (e.g. a Victory-only traited card, which traits can only sit
+	// on as Action/Treasure piles anyway) simply enters play with
+	// no effect. Approximations (documented): the shared ungrouped
+	// SetAside can collide with Cage/Grotto/Quartermaster stores
+	// (see plunderPopHastySetAside), and a card gained onto the
+	// DurationMat during the opponent's turn still plays at the
+	// gainer's next Turn start, which is the printed timing.
+	RegisterCard(&Card{ID: "hasty", Name: "Hasty", Cost: 0, Types: cardTypes(CardTypeTrait), TraitGainEffect: func(owner, _ *Player, _ *Kingdom, gainedID string) {
+		if plunderSetAsideGained(owner, gainedID) {
+			plunderAppendDurationMat(owner, "hasty", 1)
+		}
+	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
+		if owner == nil || plunderCountDurationMat(owner, "hasty") == 0 {
+			return
+		}
+		RemoveDurationEntry(owner, "hasty")
+		id, ok := plunderPopHastySetAside(owner, kingdom)
+		if !ok || !IsCard(id) {
+			return
+		}
+		card := MustCard(id)
+		owner.CardsInPlay = append(owner.CardsInPlay, id)
+		switch {
+		case card.HasType(CardTypeAction) && card.PlayAction != nil:
+			card.PlayAction(owner, opponent, kingdom)
+		case card.HasType(CardTypeTreasure) && card.PlayTreasureFull != nil:
+			card.PlayTreasureFull(owner, opponent, kingdom, 1)
+		case card.HasType(CardTypeTreasure) && card.PlayTreasure != nil:
+			card.PlayTreasure(owner, 1)
+		}
+	}})
+
+	// Inherited (module: "Setup: You start the game with an
+	// Inherited card in place of a starting card you choose.") —
+	// DEFERRED, no effect fields set. Missing dispatch: a setup
+	// replacement step. selectTraitsForGame only records
+	// Kingdom.Traits; setupStartingDecks (game.go) handles the
+	// Heirloom/Shelter replacements only, and there is no hook a
+	// trait card could use to swap a starting Copper/Estate for a
+	// copy from the Inherited pile. Needs a shared setup step
+	// (traits are assigned before starting decks in RunGame, so
+	// the pile's identity is known by then).
+	RegisterCard(&Card{ID: "inherited", Name: "Inherited", Cost: 0, Types: cardTypes(CardTypeTrait)})
+
+	// Inspiring (module: "After playing an Inspiring card on your
+	// turn, you may play an Action from your hand that you don't
+	// have a copy of in play."; FAQ: played free after resolving
+	// the Inspiring card) — DEFERRED, no effect fields set. The
+	// trigger is PLAYING the traited pile's card, which
+	// TraitGainEffect/TraitBuyEffect cannot see, and a
+	// WatchPlayEffect on this trait card would never fire (no
+	// watcher zone contains trait cards). The checklist's route —
+	// a self WatchPlayEffect on the traited pile's cards checking
+	// TraitOf(playedID) == "inspiring", then PlayCardFromHandFree
+	// on a hand Action with no copy in CardsInPlay — needs fields
+	// on every potentially traited card (edits across card files)
+	// or a trait watcher zone in observers.go scanning
+	// Kingdom.Traits values. Needs that Wave-7 dispatch.
+	RegisterCard(&Card{ID: "inspiring", Name: "Inspiring", Cost: 0, Types: cardTypes(CardTypeTrait)})
+
+	// Nearby (module: "When you gain a Nearby card, +1 Buy."; FAQ:
+	// each time): TraitGainEffect grants +1 Buy per gained copy
+	// (the hook fires per copy, so gaining 2 grants 2 Buys).
+	RegisterCard(&Card{ID: "nearby", Name: "Nearby", Cost: 0, Types: cardTypes(CardTypeTrait), TraitGainEffect: func(owner, _ *Player, _ *Kingdom, _ string) {
+		if owner != nil {
+			owner.Buys++
+		}
+	}})
+
+	// Patient (module: "At the start of your Clean-up phase, you may
+	// set aside Patient cards from your hand, to play them at the
+	// start of your next turn."; FAQ: any number at once, played
+	// together at the next turn's start) — DEFERRED, no effect
+	// fields set. Missing dispatch: the same cleanup-start hand
+	// step Friendly needs (set aside any number of hand cards whose
+	// pile is traited Patient). The next-turn play half could then
+	// reuse Hasty's DurationMat-token + DurationEffect mechanism,
+	// but with no cleanup-start step there is nothing to trigger
+	// it from. Needs that shared step.
+	RegisterCard(&Card{ID: "patient", Name: "Patient", Cost: 0, Types: cardTypes(CardTypeTrait)})
+
+	// Pious (module: "When you gain a Pious card, you may trash a
+	// card from your hand."; FAQ: each time you gain one):
+	// TraitGainEffect trashes one hand card, gated by the Wave-5
+	// policy MayDo("pious", ...) on the gainer. Default heuristic:
+	// trash when chooseTrashFromHand (beneficial priorities, weakest
+	// fallback) finds a pick — or, with nil Priorities, the
+	// curse/estate/duchy/copper pick (plunderPickHandCard). The
+	// trash routes through TrashCardFromHand when a kingdom is
+	// present (a Jewelled Egg trashed this way misses its Loot
+	// under the hookDepth guard — see Cursed). Fires per gained
+	// copy, so gaining 2 Pious copies may trash 2 cards.
+	RegisterCard(&Card{ID: "pious", Name: "Pious", Cost: 0, Types: cardTypes(CardTypeTrait), TraitGainEffect: func(owner, opponent *Player, kingdom *Kingdom, _ string) {
+		if owner == nil {
+			return
+		}
+		pick := ""
+		if owner.Priorities != nil {
+			pick = owner.chooseTrashFromHand(opponent, kingdom, true)
+		} else {
+			pick = plunderPickHandCard(owner)
+		}
+		if pick == "" || !owner.MayDo("pious", opponent, kingdom, true) {
+			return
+		}
+		if kingdom != nil {
+			_ = owner.TrashCardFromHand(kingdom, pick, 1)
+		} else {
+			plunderManualTrash(owner, pick)
+		}
+	}})
+
+	// Reckless (module: "Follow the instructions of played Reckless
+	// cards twice. When discarding one from play, return it to its
+	// pile."; FAQ: instructions followed entirely, then again;
+	// still only 1 card played) — DEFERRED, no effect fields set.
+	// Both halves need per-play / per-discard-from-play dispatch on
+	// the TRAITED cards: a WatchPlayEffect re-invocation checking
+	// TraitOf(playedID) == "reckless", and a CleanupEffect checking
+	// the trait and returning the copy to its pile instead of the
+	// discard pile (with the ordered-queue caveat that a queued
+	// front cannot be un-popped). Neither can live on this trait
+	// card: TraitGain/TraitBuy do not fire on plays, and trait
+	// cards are in no watcher or in-play zone. Needs WatchPlay +
+	// CleanupEffect fields on traited cards or a trait dispatch
+	// zone in the shared hooks.
+	RegisterCard(&Card{ID: "reckless", Name: "Reckless", Cost: 0, Types: cardTypes(CardTypeTrait)})
+
+	// Rich (module: "When you gain a Rich card, gain a Silver.";
+	// FAQ: each time): TraitGainEffect gains a Silver per gained
+	// copy (to discard, per the usual gain destination; the Silver
+	// gain lands inside the trait hook, so its own hooks are
+	// suppressed by hookDepth — Silver's pile can never be traited
+	// in any case, being a Basic).
+	RegisterCard(&Card{ID: "rich", Name: "Rich", Cost: 0, Types: cardTypes(CardTypeTrait), TraitGainEffect: func(owner, _ *Player, kingdom *Kingdom, _ string) {
+		if owner != nil && kingdom != nil {
+			_ = owner.Gain(kingdom, "silver", 1)
+		}
+	}})
+
+	// Shy (module: "At the start of your turn, you may discard one
+	// Shy card for +2 Cards."; FAQ: one per turn this way) —
+	// DEFERRED, no effect fields set. Missing dispatch: a
+	// turn-start hand step scanning the hand for a card whose pile
+	// is traited Shy. TurnStartEffect (landscapes.go) runs only for
+	// owned Projects and activated prophecies; DurationEffect runs
+	// only for DurationMat entries, and Shy has no in-play copy to
+	// key a mat entry off at turn start; a TurnStartEffect on this
+	// trait card would never fire (trait cards are in no scanned
+	// zone). Needs a shared turn-start trait step over
+	// Kingdom.Traits.
+	RegisterCard(&Card{ID: "shy", Name: "Shy", Cost: 0, Types: cardTypes(CardTypeTrait)})
+
+	// Tireless (module: "When you discard a Tireless card from
+	// play, set it aside, and put it onto your deck at end of
+	// turn."; FAQ: mandatory, and you draw your next hand before
+	// putting the card onto your deck) — DEFERRED, no effect fields
+	// set. Needs a CleanupEffect on the traited cards checking
+	// TraitOf(id) == "tireless" plus a post-draw end-of-turn step:
+	// CleanupEffects run before cleanup's draw-5, so topdecking
+	// there would let the card be drawn immediately, contrary to
+	// the FAQ. Neither half can live on this trait card (not in
+	// play; no watcher/cleanup zone). Needs per-card CleanupEffect
+	// fields on traited cards or shared trait cleanup dispatch,
+	// including the post-draw placement step.
+	RegisterCard(&Card{ID: "tireless", Name: "Tireless", Cost: 0, Types: cardTypes(CardTypeTrait)})
 }

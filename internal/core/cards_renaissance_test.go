@@ -6,9 +6,11 @@ import "testing"
 // cards_renaissance.go. Phase-3 self-hooks (OnGain/OnTrash/Cleanup/
 // Duration/PlayTreasureFull) and Phase-4 Wave-3 hooks (WatchGain/
 // WatchTrash observers, TurnStart/EndOfBuy/OnShuffle project effects)
-// are asserted directly and through the central paths; remaining
-// omissions (Artifacts, Capitalism/Citadel/Fleet ongoing abilities,
-// Patron reveals by other cards) are noted inline.
+// are asserted directly and through the central paths; the Wave-6
+// plug-in (Citadel WatchPlay replay, Capitalism HasCoinInText flags,
+// Fleet registration) is covered at the end of this file. Remaining
+// omissions (Artifacts, Patron reveals by other cards) are noted
+// inline.
 
 func TestRenaissanceActingTroupeVillagersAndSelfTrash(t *testing.T) {
 	p, o, k := newTestPlayers()
@@ -384,15 +386,23 @@ func TestRenaissanceProjectsRegistered(t *testing.T) {
 		if _, ok := k.Supply[id]; ok {
 			t.Fatalf("project %s: landscapes must not get a supply pile", id)
 		}
-		// Phase-4 fidelity lock-in: 17 projects carry a Wave-3 ongoing
-		// hook; Capitalism, Citadel and Fleet remain deferred (see
-		// their registration comments) and must carry none.
+		// Fidelity lock-in: 17 projects carry a Wave-3 ongoing hook;
+		// Citadel carries the Wave-6 WatchPlayEffect; Capitalism and
+		// Fleet are engine-driven (PlayTreasures / RunGame) and carry
+		// no card hook at all (see their registration comments).
 		hasOngoing := card.TurnStartEffect != nil || card.EndOfBuyEffect != nil ||
 			card.OnShuffleEffect != nil || card.WatchGainEffect != nil || card.WatchTrashEffect != nil
 		switch id {
-		case "capitalism", "citadel", "fleet":
+		case "capitalism", "fleet":
+			if hasOngoing || card.WatchPlayEffect != nil {
+				t.Fatalf("project %s: expected no ongoing card hook (engine-driven), got one", id)
+			}
+		case "citadel":
+			if card.WatchPlayEffect == nil {
+				t.Fatalf("project %s: expected WatchPlayEffect (Wave-6 replay), got none", id)
+			}
 			if hasOngoing {
-				t.Fatalf("project %s: expected no ongoing hook (deferred), got one", id)
+				t.Fatalf("project %s: expected no Wave-3 ongoing hook alongside WatchPlayEffect", id)
 			}
 		default:
 			if !hasOngoing {
@@ -1007,5 +1017,163 @@ func TestRenaissanceImproveChoicePolicyMayDeny(t *testing.T) {
 	}
 	if len(p.GainedThisTurn) != 0 {
 		t.Fatalf("expected no gain under Improve deny, gained=%v", p.GainedThisTurn)
+	}
+}
+
+// Wave-6 plug-in tests (Phase 6B): Citadel WatchPlay replay,
+// Capitalism HasCoinInText flags + PlayTreasures sample, and the
+// Fleet registration (engine RunGame flow is tested by the
+// coordinator's fleetExtraTurns tests; here we assert the
+// registration and that a full RunGame completes).
+
+func TestRenaissanceCitadelReplaysFirstActionOnly(t *testing.T) {
+	card := MustCard("citadel")
+	if card.Cost != 8 || !card.HasType(CardTypeProject) {
+		t.Fatalf("expected Citadel $8 Project, got cost=%d types=%v", card.Cost, card.Types)
+	}
+	if card.WatchPlayEffect == nil {
+		t.Fatal("expected Citadel to register WatchPlayEffect")
+	}
+	// First Action (Smithy) is replayed once by the direct PlayAction
+	// re-invocation: +3 Cards twice while spending only the one
+	// Action for the hand play (Smithy itself grants no Action).
+	// A second, different Action (Village) is not replayed.
+	p, o, k := newTestPlayers()
+	p.Projects = []string{"citadel"}
+	p.Hand["smithy"] = 1
+	p.Hand["village"] = 1
+	p.Cards["smithy"] = 1
+	p.Cards["village"] = 1
+	p.Actions = 2
+	p.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper"}
+	if !p.PlayActionFromHand("smithy", o, k) {
+		t.Fatal("play first Smithy failed")
+	}
+	// Wiki Citadel: first Action played again afterwards.
+	if p.Hand["copper"] != 6 || p.Actions != 1 || len(p.CardsInPlay) != 1 || p.CardsInPlay[0] != "smithy" {
+		t.Fatalf("expected Smithy replayed once (+3 Cards twice, one Action spent), hand=%v actions=%d inPlay=%v", p.Hand, p.Actions, p.CardsInPlay)
+	}
+	if p.FirstActionPlayedID != "smithy" {
+		t.Fatalf("expected FirstActionPlayedID=smithy, got %q", p.FirstActionPlayedID)
+	}
+	if !p.PlayActionFromHand("village", o, k) {
+		t.Fatal("play Village failed")
+	}
+	// Second Action: no replay (Village's +1 Card/+2 Actions apply
+	// exactly once, net of the one Action spent playing it).
+	if p.Hand["copper"] != 7 || p.Actions != 2 || len(p.CardsInPlay) != 2 || p.CardsInPlay[1] != "village" {
+		t.Fatalf("expected Village not replayed, hand=%v actions=%d inPlay=%v", p.Hand, p.Actions, p.CardsInPlay)
+	}
+
+	// A second play of the SAME card as the first Action must not
+	// replay again (FirstActionPlayedID is an ID; the in-play
+	// occurrence guard distinguishes the plays).
+	p2, o2, k2 := newTestPlayers()
+	p2.Projects = []string{"citadel"}
+	p2.Hand["smithy"] = 2
+	p2.Cards["smithy"] = 2
+	p2.Actions = 2
+	p2.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper", "copper"}
+	if !p2.PlayActionFromHand("smithy", o2, k2) {
+		t.Fatal("play first Smithy (same-ID case) failed")
+	}
+	if p2.Hand["copper"] != 6 {
+		t.Fatalf("expected first Smithy replayed (+6 Cards total), hand=%v", p2.Hand)
+	}
+	if !p2.PlayActionFromHand("smithy", o2, k2) {
+		t.Fatal("play second Smithy (same-ID case) failed")
+	}
+	// Second Smithy draws only its own +3 Cards (6 + 3 = 9).
+	if p2.Hand["copper"] != 9 || len(p2.CardsInPlay) != 2 {
+		t.Fatalf("expected second Smithy not replayed, hand=%v inPlay=%v", p2.Hand, p2.CardsInPlay)
+	}
+
+	// Only the Citadel owner's own first Action replays: an opponent
+	// owning Citadel does not replay (or draw from) the actor's play.
+	p3, o3, k3 := newTestPlayers()
+	o3.Projects = []string{"citadel"}
+	p3.Hand["smithy"] = 1
+	p3.Cards["smithy"] = 1
+	p3.Actions = 1
+	p3.Deck = []string{"copper", "copper", "copper", "copper", "copper"}
+	o3.Deck = []string{"copper", "copper", "copper", "copper", "copper"}
+	if !p3.PlayActionFromHand("smithy", o3, k3) {
+		t.Fatal("play Smithy against opponent Citadel failed")
+	}
+	if p3.Hand["copper"] != 3 || totalInHand(o3) != 0 {
+		t.Fatalf("expected no replay from opponent Citadel, actor hand=%v opponent hand=%v", p3.Hand, o3.Hand)
+	}
+}
+
+func TestRenaissanceCapitalismHasCoinInTextFlagsAndPlayTreasures(t *testing.T) {
+	// HasCoinInText is set exactly on the Renaissance Actions whose
+	// local wiki module text contains a +$ amount (verified per
+	// card in .wiki-cache/modules/Module_<Card>.txt):
+	// cargo_ship +$2, flag_bearer +$2, improve +$2, patron +$2,
+	// priest +$2, treasurer +$3. All Treasures (ducat, spices,
+	// scepter) and every other Action (incl. inventor: bare amounts
+	// only) must be false.
+	positive := map[string]bool{
+		"cargo_ship": true, "flag_bearer": true, "improve": true,
+		"patron": true, "priest": true, "treasurer": true,
+	}
+	all := []string{
+		"acting_troupe", "border_guard", "cargo_ship", "ducat",
+		"experiment", "flag_bearer", "hideout", "improve", "inventor",
+		"lackeys", "mountain_village", "old_witch", "patron", "priest",
+		"recruiter", "research", "scholar", "sculptor", "seer",
+		"silk_merchant", "spices", "swashbuckler", "treasurer",
+		"villain", "scepter",
+	}
+	if len(all) != 25 {
+		t.Fatalf("test table must list all 25 Renaissance Kingdom cards, got %d", len(all))
+	}
+	for _, id := range all {
+		if got := MustCard(id).HasCoinInText; got != positive[id] {
+			t.Fatalf("card %s: HasCoinInText=%v, want %v", id, got, positive[id])
+		}
+	}
+
+	// Project owned: a HasCoinInText Action in hand plays as a
+	// Treasure in PlayTreasures (Flag Bearer: +$2 from its normal
+	// play effect), at no Action cost, without recording a first
+	// Action played.
+	p, o, k := newTestPlayers()
+	p.Projects = []string{"capitalism"}
+	p.Hand["flag_bearer"] = 1
+	p.Cards["flag_bearer"] = 1
+	p.Actions = 1
+	p.PlayTreasures(o, k)
+	if p.Coins != 2 || p.Hand["flag_bearer"] != 0 || len(p.CardsInPlay) != 1 || p.CardsInPlay[0] != "flag_bearer" {
+		t.Fatalf("expected Flag Bearer played as Treasure (+$2), coins=%d hand=%v inPlay=%v", p.Coins, p.Hand, p.CardsInPlay)
+	}
+	if p.Actions != 1 || p.FirstActionPlayedID != "" {
+		t.Fatalf("expected Capitalism play to spend no Action and set no first Action, actions=%d first=%q", p.Actions, p.FirstActionPlayedID)
+	}
+
+	// Without the project, the same Action stays in hand.
+	p2, o2, k2 := newTestPlayers()
+	p2.Hand["flag_bearer"] = 1
+	p2.Cards["flag_bearer"] = 1
+	p2.PlayTreasures(o2, k2)
+	if p2.Coins != 0 || p2.Hand["flag_bearer"] != 1 || len(p2.CardsInPlay) != 0 {
+		t.Fatalf("expected no Capitalism play without the project, coins=%d hand=%v inPlay=%v", p2.Coins, p2.Hand, p2.CardsInPlay)
+	}
+}
+
+func TestRenaissanceFleetRegistrationAndRunGameSmoke(t *testing.T) {
+	card := MustCard("fleet")
+	if card.Cost != 5 || !card.HasType(CardTypeProject) {
+		t.Fatalf("expected Fleet $5 Project, got cost=%d types=%v", card.Cost, card.Types)
+	}
+	if card.ProjectEffect != nil {
+		t.Fatalf("expected Fleet nil ProjectEffect, got non-nil")
+	}
+	// Fleet's extra round is engine RunGame flow via
+	// fleetExtraTurns/HasProject("fleet") (coordinator-tested);
+	// here we only assert a full game still completes with the
+	// registration in place.
+	if _, err := RunGame(42, true, testPriorities(), testPriorities()); err != nil {
+		t.Fatalf("expected RunGame to complete (Fleet smoke), got error: %v", err)
 	}
 }

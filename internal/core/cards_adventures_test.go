@@ -994,3 +994,173 @@ func TestMiserModeChoicePolicy(t *testing.T) {
 		t.Fatalf("miser mat override with no Copper must fall back to coins: coins=%d mat=%v", p4.Coins, p4.TavernMat)
 	}
 }
+
+// Caravan Guard reaction (Wave-6 WatchPlayEffect): when the opponent
+// plays an Attack, the watcher holding a Caravan Guard in hand plays
+// it free-from-hand (+1 Card/+1 Action now, onto DurationMat), and its
+// DurationEffect still pays +$1 at the watcher's next-turn start.
+func TestCaravanGuardReactionOnOpponentAttack(t *testing.T) {
+	p, o, k := newTestPlayers()
+	p.Hand = map[string]int{"caravan_guard": 1}
+	p.Cards["caravan_guard"] = 1
+	p.Deck = []string{"copper", "copper", "copper"}
+	p.Actions = 0
+	// Swamp Hag is an Action-Attack in this file with no draw/attack
+	// side effects on play (it only sets up its DurationMat entry on
+	// the actor), so any card the watcher draws is the reaction's.
+	o.Hand = map[string]int{"swamp_hag": 1}
+	o.Cards["swamp_hag"] = 1
+	o.Actions = 1
+	o.Deck = []string{"copper", "copper"}
+
+	if !o.PlayActionFromHand("swamp_hag", p, k) {
+		t.Fatal("expected opponent Swamp Hag (Attack) play to succeed")
+	}
+	// Reaction consumed the hand copy into play and ran PlayAction:
+	// +1 Card drawn, +1 Action granted (documented off-turn
+	// deviation: it persists into the watcher's next turn), and the
+	// DurationMat append for the next-turn +$1.
+	if p.Hand["caravan_guard"] != 0 || countID(p.CardsInPlay, "caravan_guard") != 1 {
+		t.Fatalf("expected Caravan Guard played from hand into play: hand=%v inPlay=%v", p.Hand, p.CardsInPlay)
+	}
+	if p.Hand["copper"] != 1 || p.Actions != 1 {
+		t.Fatalf("expected reaction +1 Card/+1 Action: hand=%v actions=%d", p.Hand, p.Actions)
+	}
+	if countID(p.DurationMat, "caravan_guard") != 1 {
+		t.Fatalf("expected Caravan Guard on DurationMat after reaction, mat=%v", p.DurationMat)
+	}
+
+	// Next-turn part still pays: +$1 and the mat entry is removed.
+	p.Coins = 0
+	MustCard("caravan_guard").DurationEffect(p, o, k)
+	if p.Coins != 1 || len(p.DurationMat) != 0 {
+		t.Fatalf("expected DurationEffect +$1 and mat entry removed: coins=%d mat=%v", p.Coins, p.DurationMat)
+	}
+}
+
+// No reaction on a non-Attack play: opponent Smithy leaves the
+// Caravan Guard in hand untouched.
+func TestCaravanGuardNoReactionOnNonAttack(t *testing.T) {
+	p, o, k := newTestPlayers()
+	p.Hand = map[string]int{"caravan_guard": 1}
+	p.Cards["caravan_guard"] = 1
+	p.Deck = []string{"copper", "copper", "copper"}
+	p.Actions = 0
+	o.Hand = map[string]int{"smithy": 1}
+	o.Cards["smithy"] = 1
+	o.Actions = 1
+	o.Deck = []string{"copper", "copper", "copper"}
+
+	if !o.PlayActionFromHand("smithy", p, k) {
+		t.Fatal("expected opponent Smithy play to succeed")
+	}
+	if p.Hand["caravan_guard"] != 1 || p.Hand["copper"] != 0 || p.Actions != 0 {
+		t.Fatalf("Caravan Guard must not react to non-Attack: hand=%v actions=%d", p.Hand, p.Actions)
+	}
+	if len(p.DurationMat) != 0 || countID(p.CardsInPlay, "caravan_guard") != 0 {
+		t.Fatalf("Caravan Guard must stay out of play/mat: mat=%v inPlay=%v", p.DurationMat, p.CardsInPlay)
+	}
+}
+
+// No reaction to own plays: the watcher playing an Attack themself
+// does not trigger their own Caravan Guard.
+func TestCaravanGuardNoReactionOnOwnAttack(t *testing.T) {
+	p, o, k := newTestPlayers()
+	p.Hand = map[string]int{"caravan_guard": 1, "giant": 1}
+	p.Cards["caravan_guard"] = 1
+	p.Cards["giant"] = 1
+	p.Deck = []string{"copper", "copper", "copper"}
+	p.Actions = 1
+	p.JourneyFaceUp = true // Giant flips face-down: +$1, no draw/attack
+
+	if !p.PlayActionFromHand("giant", o, k) {
+		t.Fatal("expected own Giant (Attack) play to succeed")
+	}
+	// Giant drew nothing and consumed the Action; a reaction would
+	// have drawn a Copper and granted +1 Action back.
+	if p.Hand["caravan_guard"] != 1 || p.Hand["copper"] != 0 || p.Actions != 0 {
+		t.Fatalf("Caravan Guard must not react to own play: hand=%v actions=%d", p.Hand, p.Actions)
+	}
+	if len(p.DurationMat) != 0 || countID(p.CardsInPlay, "caravan_guard") != 0 {
+		t.Fatalf("Caravan Guard must stay out of play/mat: mat=%v inPlay=%v", p.DurationMat, p.CardsInPlay)
+	}
+}
+
+// MayDo deny: the reaction is not taken and the Caravan Guard stays
+// in hand (no draw, no Actions, nothing in play or on the mat).
+func TestCaravanGuardReactionMayDoDenyLeavesInHand(t *testing.T) {
+	p, o, k := newTestPlayers()
+	p.Hand = map[string]int{"caravan_guard": 1}
+	p.Cards["caravan_guard"] = 1
+	p.Deck = []string{"copper", "copper", "copper"}
+	p.Actions = 0
+	p.Priorities.MayPriority = []CardCondition{{CardID: "caravan_guard", Condition: neverCond()}}
+	o.Hand = map[string]int{"swamp_hag": 1}
+	o.Cards["swamp_hag"] = 1
+	o.Actions = 1
+	o.Deck = []string{"copper", "copper"}
+
+	if !o.PlayActionFromHand("swamp_hag", p, k) {
+		t.Fatal("expected opponent Swamp Hag (Attack) play to succeed")
+	}
+	if p.Hand["caravan_guard"] != 1 || p.Hand["copper"] != 0 || p.Actions != 0 {
+		t.Fatalf("denied Caravan Guard must stay in hand undrawn: hand=%v actions=%d", p.Hand, p.Actions)
+	}
+	if len(p.DurationMat) != 0 || countID(p.CardsInPlay, "caravan_guard") != 0 {
+		t.Fatalf("denied Caravan Guard must stay out of play/mat: mat=%v inPlay=%v", p.DurationMat, p.CardsInPlay)
+	}
+}
+
+// HasCoinInText pins the module-verified list (13): the Adventures
+// Action cards whose wiki module text.en contains a +$ amount
+// (|+[N]| or |+|[N], including "per X" scaling, conditional, choice
+// and next-turn Duration amounts — caravan_guard/swamp_hag pay their
+// +$ at next-turn start, and teacher's match is the "+$1 token" name
+// in its call text). Bare [N] cost references (raze, duplicate,
+// storyteller), -[N] amounts (bridge_troll) and every other Action
+// card are false; Treasures/Events are not flagged.
+func TestAdventuresHasCoinInTextList(t *testing.T) {
+	actionIDs := []string{
+		"page", "peasant", "ratcatcher", "raze", "amulet",
+		"caravan_guard", "dungeon", "gear", "guide", "duplicate",
+		"magpie", "messenger", "miser", "port", "ranger",
+		"transmogrify", "artificer", "bridge_troll", "distant_lands",
+		"giant", "haunted_woods", "lost_city", "royal_carriage",
+		"storyteller", "swamp_hag", "wine_merchant", "hireling",
+		"treasure_hunter", "warrior", "hero", "champion", "soldier",
+		"fugitive", "disciple", "teacher",
+	}
+	wantTrue := map[string]bool{}
+	for _, id := range []string{
+		"peasant", "amulet", "caravan_guard", "messenger", "miser",
+		"artificer", "giant", "swamp_hag", "wine_merchant",
+		"treasure_hunter", "hero", "soldier", "teacher",
+	} {
+		wantTrue[id] = true
+	}
+	if len(actionIDs) != 35 {
+		t.Fatalf("test fixture: %d action IDs, want 35", len(actionIDs))
+	}
+	if len(wantTrue) != 13 {
+		t.Fatalf("test fixture: wantTrue has %d entries, want 13", len(wantTrue))
+	}
+	count := 0
+	for _, id := range actionIDs {
+		got := MustCard(id).HasCoinInText
+		if got != wantTrue[id] {
+			t.Fatalf("HasCoinInText(%q)=%v, want %v (module text.en coin check)", id, got, wantTrue[id])
+		}
+		if got {
+			count++
+		}
+	}
+	if count != 13 {
+		t.Fatalf("HasCoinInText count=%d, want 13", count)
+	}
+	// Scope is Action cards only: Treasures and Events stay unflagged.
+	for _, id := range []string{"coin_of_the_realm", "relic", "treasure_trove", "borrow"} {
+		if MustCard(id).HasCoinInText {
+			t.Fatalf("HasCoinInText(%q)=true, want false (non-Action scope)", id)
+		}
+	}
+}

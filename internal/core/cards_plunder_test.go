@@ -877,3 +877,264 @@ func TestPlunderMiningRoadPlaysGainedTreasureOnce(t *testing.T) {
 		t.Fatalf("expected second gained gold to stay in discard, discard=%v", p.Discard)
 	}
 }
+
+// --- Phase 6B: Plunder Traits (Wave 6) + HasCoinInText ---
+
+var plunderTraitIDs = []string{
+	"cheap", "cursed", "fated", "fawning", "friendly", "hasty",
+	"inherited", "inspiring", "nearby", "patient", "pious",
+	"reckless", "rich", "shy", "tireless",
+}
+
+// All 15 traits are registered as Trait-only $0 cards with no supply
+// pile and no KingdomPileIDs slot. Only Cheap carries a cost mod
+// (-1); only Cursed/Hasty/Nearby/Pious/Rich carry a TraitGainEffect;
+// TraitBuyEffect is nil on all 15 (no trait text is buy-triggered);
+// the other nine are documented deferrals with nil effect fields.
+func TestPlunderTraitsRegistered(t *testing.T) {
+	if len(plunderTraitIDs) != 15 {
+		t.Fatalf("expected 15 trait IDs, got %d", len(plunderTraitIDs))
+	}
+	withGain := map[string]bool{"cursed": true, "hasty": true, "nearby": true, "pious": true, "rich": true}
+	for _, id := range plunderTraitIDs {
+		if !IsCard(id) {
+			t.Fatalf("trait %q not registered", id)
+		}
+		card := MustCard(id)
+		if card.Cost != 0 || !card.HasType(CardTypeTrait) || len(card.Types.ToSlice()) != 1 {
+			t.Fatalf("trait %q: cost=%d types=%v, want $0 Trait only", id, card.Cost, card.Types)
+		}
+		wantMod := 0
+		if id == "cheap" {
+			wantMod = -1
+		}
+		if card.TraitCostMod != wantMod {
+			t.Fatalf("trait %q: TraitCostMod=%d, want %d", id, card.TraitCostMod, wantMod)
+		}
+		if (card.TraitGainEffect != nil) != withGain[id] {
+			t.Fatalf("trait %q: TraitGainEffect set=%v, want %v", id, card.TraitGainEffect != nil, withGain[id])
+		}
+		if card.TraitBuyEffect != nil {
+			t.Fatalf("trait %q: TraitBuyEffect must be nil (no buy-triggered trait)", id)
+		}
+	}
+	// No supply piles (Kingdom.Initialize skips Trait cards)...
+	k := NewKingdom(2)
+	for _, id := range plunderTraitIDs {
+		if _, present := k.Supply[id]; present {
+			t.Fatalf("trait %q must not get a supply pile", id)
+		}
+	}
+	// ...and no Kingdom selection slot.
+	kingdomPileSet := map[string]bool{}
+	for _, id := range KingdomPileIDs() {
+		kingdomPileSet[id] = true
+	}
+	for _, id := range plunderTraitIDs {
+		if kingdomPileSet[id] {
+			t.Fatalf("trait %q must not appear in KingdomPileIDs", id)
+		}
+	}
+	// Hasty's next-turn play rides on the trait card's DurationEffect.
+	if MustCard("hasty").DurationEffect == nil {
+		t.Fatal("hasty must carry a DurationEffect for its set-aside play")
+	}
+}
+
+// Cheap: EffectiveCost is printed-1 and PurchasePhase charges the
+// effective cost on a manually traited kingdom (Smithy $4 -> $3).
+func TestPlunderTraitCheapEffectiveCostPurchase(t *testing.T) {
+	always := func(_ *Player, _ *Player, _ *Kingdom) bool { return true }
+	p, o, k := newTestPlayers()
+	k.Traits["smithy"] = "cheap"
+	if got := k.EffectiveCost("smithy"); got != 3 {
+		t.Fatalf("EffectiveCost(smithy) with Cheap=%d, want 3", got)
+	}
+	if got := k.EffectiveCost("village"); got != 3 {
+		t.Fatalf("EffectiveCost(village) untraited=%d, want printed 3", got)
+	}
+	p.Priorities.BuyPriority = []CardCondition{{CardID: "smithy", Condition: always}}
+	p.Buys = 1
+	p.Coins = 2
+	p.PurchasePhase(o, k)
+	if p.Cards["smithy"] != 0 || p.Coins != 2 {
+		t.Fatalf("2 coins must not buy a Cheap $3 Smithy: cards=%d coins=%d", p.Cards["smithy"], p.Coins)
+	}
+	p.Coins = 3
+	p.PurchasePhase(o, k)
+	if p.Cards["smithy"] != 1 || p.Coins != 0 {
+		t.Fatalf("expected Smithy bought at effective $3: cards=%d coins=%d", p.Cards["smithy"], p.Coins)
+	}
+}
+
+// Rich: each copy gained from the traited pile also gains a Silver.
+func TestPlunderTraitRichGainsSilverPerCopy(t *testing.T) {
+	p, _, k := newTestPlayers()
+	k.Traits["smithy"] = "rich"
+	if !p.Gain(k, "smithy", 2) {
+		t.Fatal("expected smithy gain to succeed")
+	}
+	if p.Cards["smithy"] != 2 || p.Cards["silver"] != 2 {
+		t.Fatalf("expected 2 Smithys + 2 Silvers from Rich, cards=%v", p.Cards)
+	}
+}
+
+// Cursed: gaining from the traited pile also gains a Loot and a
+// Curse (in that order; the nested gains' hooks are suppressed).
+func TestPlunderTraitCursedGainsLootAndCurse(t *testing.T) {
+	p, _, k := newTestPlayers()
+	k.Traits["smithy"] = "cursed"
+	if !p.Gain(k, "smithy", 1) {
+		t.Fatal("expected smithy gain to succeed")
+	}
+	if p.Cards["smithy"] != 1 || plunderCountLoot(p) != 1 || p.Cards["curse"] != 1 {
+		t.Fatalf("expected smithy+Loot+Curse, cards=%v loot=%d", p.Cards, plunderCountLoot(p))
+	}
+}
+
+// Nearby: +1 Buy per copy gained from the traited pile.
+func TestPlunderTraitNearbyBuyPerGain(t *testing.T) {
+	p, _, k := newTestPlayers()
+	k.Traits["smithy"] = "nearby"
+	if !p.Gain(k, "smithy", 2) {
+		t.Fatal("expected smithy gain to succeed")
+	}
+	if p.Buys != 2 {
+		t.Fatalf("expected +2 Buys from Nearby (per copy), got %d", p.Buys)
+	}
+}
+
+// Pious: gaining from the traited pile may trash a hand card —
+// taken by default (beneficial-trash pick exists), refused under a
+// MayPriority deny entry for "pious".
+func TestPlunderTraitPiousMayDoGate(t *testing.T) {
+	p, o, k := newTestPlayers()
+	k.Traits["smithy"] = "pious"
+	p.Hand = map[string]int{"estate": 1}
+	p.Cards = map[string]int{"estate": 1}
+	if !p.Gain(k, "smithy", 1) {
+		t.Fatal("expected smithy gain to succeed")
+	}
+	_ = o
+	if p.Hand["estate"] != 0 || k.Trash["estate"] != 1 {
+		t.Fatalf("expected default Pious trash of estate: hand=%v trash=%v", p.Hand, k.Trash)
+	}
+
+	deny := func(_ *Player, _ *Player, _ *Kingdom) bool { return false }
+	p2, _, k2 := newTestPlayers()
+	k2.Traits["smithy"] = "pious"
+	p2.Priorities.MayPriority = []CardCondition{{CardID: "pious", Condition: deny}}
+	p2.Hand = map[string]int{"estate": 1}
+	p2.Cards = map[string]int{"estate": 1}
+	if !p2.Gain(k2, "smithy", 1) {
+		t.Fatal("expected smithy gain to succeed")
+	}
+	if p2.Hand["estate"] != 1 || k2.Trash["estate"] != 0 {
+		t.Fatalf("expected MayDo deny to keep estate: hand=%v trash=%v", p2.Hand, k2.Trash)
+	}
+}
+
+// Hasty: the gained copy is set aside with a "hasty" DurationMat
+// token; the trait card's DurationEffect (next Turn start) plays it
+// free into CardsInPlay and consumes token and set-aside copy.
+func TestPlunderTraitHastySetAsidePlaysNextTurn(t *testing.T) {
+	p, o, k := newTestPlayers()
+	k.Traits["smithy"] = "hasty"
+	p.Deck = []string{"copper", "silver", "gold", "estate", "duchy"}
+	if !p.Gain(k, "smithy", 1) {
+		t.Fatal("expected smithy gain to succeed")
+	}
+	if p.Cards["smithy"] != 1 || len(p.SetAside) != 1 || p.SetAside[0] != "smithy" {
+		t.Fatalf("expected gained smithy set aside, cards=%v setAside=%v discard=%v", p.Cards, p.SetAside, p.Discard)
+	}
+	if len(p.DurationMat) != 1 || p.DurationMat[0] != "hasty" {
+		t.Fatalf("expected one hasty DurationMat token, got %v", p.DurationMat)
+	}
+	MustCard("hasty").DurationEffect(p, o, k)
+	if len(p.SetAside) != 0 || len(p.DurationMat) != 0 {
+		t.Fatalf("expected set-aside and token consumed, setAside=%v mat=%v", p.SetAside, p.DurationMat)
+	}
+	if countInPlay(p, "smithy") != 1 {
+		t.Fatalf("expected hasty smithy played into CardsInPlay, inPlay=%v", p.CardsInPlay)
+	}
+	if totalInHand(p) != 3 || p.Actions != 0 {
+		t.Fatalf("expected free Smithy play (+3 Cards, no Action): hand=%v actions=%d", p.Hand, p.Actions)
+	}
+	// A second firing with no token pending is a no-op.
+	MustCard("hasty").DurationEffect(p, o, k)
+	if totalInHand(p) != 3 || countInPlay(p, "smithy") != 1 {
+		t.Fatalf("expected second hasty DurationEffect no-op: hand=%v inPlay=%v", p.Hand, p.CardsInPlay)
+	}
+}
+
+// HasCoinInText pins the module-verified list (34): every Plunder
+// Kingdom/Loot card whose text.en has a +$ amount or a worth-$
+// value, and no other Plunder card.
+func TestPlunderHasCoinInTextList(t *testing.T) {
+	kingdomIDs := []string{
+		"cabin_boy", "crew", "cutthroat", "enlarge", "first_mate", "flagship",
+		"fortune_hunter", "frigate", "grotto", "harbor_village", "landing_party",
+		"longship", "mapmaker", "maroon", "mining_road", "pilgrim",
+		"quartermaster", "search", "secluded_shrine", "shaman", "siren",
+		"stowaway", "swamp_shacks", "taskmaster", "trickster", "wealthy_village",
+		"abundance", "buried_treasure", "cage", "crucible", "figurine",
+		"gondola", "jewelled_egg", "kings_cache", "pendant", "pickaxe", "rope",
+		"sack_of_loot", "silver_mine", "tools",
+	}
+	wantTrue := map[string]bool{}
+	for _, id := range []string{
+		"cabin_boy", "flagship", "fortune_hunter", "frigate", "harbor_village",
+		"mining_road", "search", "secluded_shrine", "shaman", "taskmaster",
+		"abundance", "buried_treasure", "crucible", "figurine", "gondola",
+		"jewelled_egg", "pendant", "pickaxe", "rope", "sack_of_loot",
+		"amphora", "doubloons", "endless_chalice", "figurehead", "hammer",
+		"insignia", "jewels", "orb", "prize_goat", "puzzle_box", "sextant",
+		"shield", "staff", "sword",
+	} {
+		wantTrue[id] = true
+	}
+	if len(wantTrue) != 34 {
+		t.Fatalf("test fixture: wantTrue has %d entries, want 34", len(wantTrue))
+	}
+	all := append(append([]string(nil), kingdomIDs...), plunderLootIDs...)
+	if len(all) != 55 {
+		t.Fatalf("test fixture: %d kingdom+loot cards, want 55", len(all))
+	}
+	count := 0
+	for _, id := range all {
+		got := MustCard(id).HasCoinInText
+		if got != wantTrue[id] {
+			t.Fatalf("HasCoinInText(%q)=%v, want %v (module text.en coin check)", id, got, wantTrue[id])
+		}
+		if got {
+			count++
+		}
+	}
+	if count != 34 {
+		t.Fatalf("HasCoinInText count=%d, want 34", count)
+	}
+}
+
+// Capitalism sample: a HasCoinInText Action (Flagship, +$2) stays in
+// hand without the project and plays as a Treasure with it — coins
+// from its own effect, hand -> play, no Action consumed.
+func TestPlunderCapitalismPlaysFlagshipAsTreasure(t *testing.T) {
+	p, o, k := newTestPlayers()
+	p.Hand = map[string]int{"flagship": 1}
+	p.Cards = map[string]int{"flagship": 1}
+	p.PlayTreasures(o, k)
+	if p.Hand["flagship"] != 1 || p.Coins != 0 {
+		t.Fatalf("without Capitalism flagship must stay in hand: hand=%v coins=%d", p.Hand, p.Coins)
+	}
+	p.Projects = []string{"capitalism"}
+	p.PlayTreasures(o, k)
+	if p.Coins != 2 {
+		t.Fatalf("expected Flagship +$2 via Capitalism, coins=%d", p.Coins)
+	}
+	if p.Hand["flagship"] != 0 || countInPlay(p, "flagship") != 1 {
+		t.Fatalf("expected flagship hand->play: hand=%v inPlay=%v", p.Hand, p.CardsInPlay)
+	}
+	if p.Actions != 0 {
+		t.Fatalf("Capitalism play must consume no Action, actions=%d", p.Actions)
+	}
+}

@@ -662,6 +662,11 @@ func risingsunHasGainedThisTurn(p *Player, id string) bool {
 	return false
 }
 
+// Capitalism (HasCoinInText): set only on Action cards whose printed
+// wiki text (Module_<Card>.txt en) contains a +Coin amount such as
+// +[N] (including the split |+|[N] form and "+[N] per ..." scaling).
+// Bare [N] cost references ("costing up to [N]") and [ND] Debt
+// amounts do not count; Treasures, Prophecies and Events are not flagged.
 func registerRisingsunCards() {
 	// Alley $4, Action/Shadow. Real text: "+1 Card, +1 Action. Discard a
 	// card. You can play this from your deck as if in your hand."
@@ -678,7 +683,7 @@ func registerRisingsunCards() {
 	// Aristocrat $3, Action. Real text: "If the number of Aristocrats you
 	// have in play is: 1 or 5: +3 Actions; 2 or 6: +3 Cards; 3 or 7: +3
 	// Coin; 4 or 8: +3 Buys." Faithful, counting itself while being played.
-	RegisterCard(&Card{ID: "aristocrat", Name: "Aristocrat", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "aristocrat", Name: "Aristocrat", Cost: 3, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		switch risingsunCountInPlayIncludingSelf(owner, "aristocrat") {
 		case 1, 5:
 			owner.Actions += 3
@@ -703,7 +708,7 @@ func registerRisingsunCards() {
 	// Coin than it. +Debt equal to the difference in Coin." Faithful;
 	// choice of cards approximated (trash via beneficial priorities, gain
 	// = most expensive card costing more). No debt if the gain fails.
-	RegisterCard(&Card{ID: "change", Name: "Change", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "change", Name: "Change", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		if owner.Debt > 0 {
 			owner.Coins += 3
 			return
@@ -770,7 +775,7 @@ func registerRisingsunCards() {
 	// Fishmonger $2, Action/Shadow. Real text: "+1 Buy, +1 Coin. You can
 	// play this from your deck as if in your hand." Immediate effects
 	// exact; deck play is handled by the engine (see header).
-	RegisterCard(&Card{ID: "fishmonger", Name: "Fishmonger", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeShadow), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "fishmonger", Name: "Fishmonger", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeShadow), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Buys += 1
 		owner.Coins += 1
 	}})
@@ -818,7 +823,7 @@ func registerRisingsunCards() {
 	// before any option is applied, so conditions see the pre-choice
 	// state for both slots. The Curse option is skipped when the
 	// attack is blocked (AttackBlocked).
-	RegisterCard(&Card{ID: "kitsune", Name: "Kitsune", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeOmen), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "kitsune", Name: "Kitsune", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeOmen), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.AdvanceSun(opponent, kingdom, 1)
 		hasOtherAction := false
 		for id, n := range owner.Hand {
@@ -887,7 +892,7 @@ func registerRisingsunCards() {
 	// heuristic; the conditional draw (any Action in the trash,
 	// including a card just trashed this way, or one already there) is
 	// faithful and is not gated by the may choice.
-	RegisterCard(&Card{ID: "mountain_shrine", Name: "Mountain Shrine", Cost: 0, DebtCost: 5, Types: cardTypes(CardTypeAction, CardTypeOmen), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "mountain_shrine", Name: "Mountain Shrine", Cost: 0, DebtCost: 5, Types: cardTypes(CardTypeAction, CardTypeOmen), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.AdvanceSun(opponent, kingdom, 1)
 		owner.Coins += 2
 		if owner.MayDo("mountain_shrine", opponent, kingdom, true) {
@@ -1058,7 +1063,7 @@ func registerRisingsunCards() {
 	// so Cleanup retains the copy in play permanently) and
 	// DurationEffect gives +1 Coin at each later turn start. The attack
 	// is skipped when blocked (AttackBlocked).
-	RegisterCard(&Card{ID: "samurai", Name: "Samurai", Cost: 6, Types: cardTypes(CardTypeAction, CardTypeDuration, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "samurai", Name: "Samurai", Cost: 6, Types: cardTypes(CardTypeAction, CardTypeDuration, CardTypeAttack), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		if opponent != nil && !AttackBlocked(opponent) {
 			discardDownTo(opponent, owner, kingdom, 3)
 		}
@@ -1116,7 +1121,7 @@ func registerRisingsunCards() {
 
 	// Tea House $5, Action/Omen. Real text: "+1 [Sun], +1 Card, +1 Action,
 	// +2 Coin." Faithful; the +1 Sun tick happens first, as printed.
-	RegisterCard(&Card{ID: "tea_house", Name: "Tea House", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeOmen), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "tea_house", Name: "Tea House", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeOmen), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.AdvanceSun(opponent, kingdom, 1)
 		owner.Draw(1)
 		owner.Actions += 1

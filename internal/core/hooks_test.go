@@ -711,8 +711,9 @@ func TestDrawBoonAndHex(t *testing.T) {
 	}
 }
 
-// OverpayCap caps the overpayment; 0 keeps the legacy spend-everything
-// behaviour.
+// OverpayCap caps the overpayment; a negative value (-1, the NewPlayer
+// default) keeps the legacy spend-everything behaviour, and 0 means
+// overpay nothing.
 func TestOverpayCap(t *testing.T) {
 	_, o, k := newTestPlayers()
 	card := MustCard("silver")
@@ -739,12 +740,27 @@ func TestOverpayCap(t *testing.T) {
 	uncapped := hookPlayer("uncapped", prio)
 	uncapped.Coins = 10
 	uncapped.Buys = 1
-	uncapped.OverpayCap = 0
+	uncapped.OverpayCap = -1
 	uncapped.PurchasePhase(o, k)
 	if got != 7 {
 		t.Fatalf("uncapped overpaid=%d, want 7 (all leftover)", got)
 	}
 	if uncapped.Coins != 0 {
 		t.Fatalf("uncapped Coins=%d, want 0", uncapped.Coins)
+	}
+
+	// Cap 0: OverpayEffect is still called, with 0, and no coins are
+	// spent on overpaying (the "never overpay" choice).
+	got = -1
+	never := hookPlayer("never", prio)
+	never.Coins = 10
+	never.Buys = 1
+	never.OverpayCap = 0
+	never.PurchasePhase(o, k)
+	if got != 0 {
+		t.Fatalf("cap-0 overpaid=%d, want 0", got)
+	}
+	if never.Coins != 7 {
+		t.Fatalf("cap-0 Coins=%d, want 7 (10 - 3 cost - 0 overpay)", never.Coins)
 	}
 }

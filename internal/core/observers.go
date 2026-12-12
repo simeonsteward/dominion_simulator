@@ -81,7 +81,16 @@ func fireWatchDiscard(k *Kingdom, actor, opponent *Player, discardedID string) {
 // (Citadel pattern).
 func fireWatchPlay(k *Kingdom, actor, opponent *Player, playedID string) {
 	fireWatch(k, actor, opponent, playedID, func(c *Card) func(owner, other *Player, kingdom *Kingdom, id string) {
-		return c.WatchPlayEffect
+		fn := c.WatchPlayEffect
+		if fn == nil {
+			return nil
+		}
+		// fireWatch passes (watcher, actor); WatchPlayEffect also needs
+		// the actor's opponent (captured here) so self-watchers such as
+		// Citadel can replay an action against the real opponent.
+		return func(owner, other *Player, kingdom *Kingdom, id string) {
+			fn(owner, other, opponent, kingdom, id)
+		}
 	})
 }
 

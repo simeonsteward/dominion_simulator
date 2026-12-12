@@ -96,9 +96,12 @@ type Player struct {
 	GainedThisTurn []string
 	BoughtThisTurn []string
 	JourneyFaceUp  bool
-	// OverpayCap caps the overpayment in PurchasePhase: 0 means unlimited
-	// (all leftover coins, the pre-existing behaviour); >0 caps the
-	// overpaid amount at that many coins.
+	// OverpayCap caps the overpayment in PurchasePhase: a negative value
+	// (-1, set by NewPlayer) means unlimited (all leftover coins, the
+	// pre-existing behaviour); >=0 caps the overpaid amount at that many
+	// coins, so 0 means never overpay. Note a zero-value Player{} literal
+	// therefore means cap 0 ("never overpay"), not unlimited — game/sim
+	// code constructs players via NewPlayer.
 	OverpayCap int
 	// Projects holds the IDs of project landscape cards this player has
 	// bought (each at most once; see HasProject). Projects are not cards
@@ -148,7 +151,7 @@ func NewPlayer(name string, p *PlayerPriorities, rng *rand.Rand) *Player {
 	if rng == nil {
 		rng = rand.New(rand.NewSource(1))
 	}
-	return &Player{Hand: map[string]int{}, Cards: map[string]int{}, Name: name, Priorities: p, Rng: rng, JourneyFaceUp: true}
+	return &Player{Hand: map[string]int{}, Cards: map[string]int{}, Name: name, Priorities: p, Rng: rng, JourneyFaceUp: true, OverpayCap: -1}
 }
 
 func (p *Player) addToDiscard(cardID string, n int) {
@@ -714,9 +717,15 @@ func (p *Player) PurchasePhase(opponent *Player, kingdom *Kingdom) {
 				if card.OverpayEffect != nil {
 					// Heuristic: overpaying spends ALL coins left
 					// after paying the base cost, capped at
-					// p.OverpayCap when OverpayCap > 0.
+					// p.OverpayCap when OverpayCap >= 0
+					// (negative, e.g. -1 from NewPlayer, means
+					// unlimited; 0 means overpay nothing). The
+					// OverpayEffect is still called with the
+					// computed amount, including 0, preserving
+					// the existing hook contract (effects such
+					// as Stonemason guard overpaid <= 0).
 					overpaid := p.Coins
-					if p.OverpayCap > 0 && overpaid > p.OverpayCap {
+					if p.OverpayCap >= 0 && overpaid > p.OverpayCap {
 						overpaid = p.OverpayCap
 					}
 					p.Coins -= overpaid

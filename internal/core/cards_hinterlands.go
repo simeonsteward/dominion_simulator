@@ -1,7 +1,7 @@
 package core
 
 func registerHinterlandsCards() {
-	RegisterCard(&Card{ID: "duchess", Name: "Duchess", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "duchess", HasCoinInText: true, Name: "Duchess", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		for _, p := range []*Player{owner, opponent} {
 			id, ok := p.RemoveTopDeck()
@@ -64,13 +64,13 @@ func registerHinterlandsCards() {
 			_ = owner.GainToTopDeck(kingdom, gain, 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "oasis", Name: "Oasis", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "oasis", HasCoinInText: true, Name: "Oasis", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Coins += 1
 		_ = owner.DiscardCardFromHand(chooseDiscardCard(owner, opponent, kingdom, false), 1)
 	}})
-	RegisterCard(&Card{ID: "oracle", Name: "Oracle", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "oracle", Name: "Oracle", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
 		owner.Draw(2)
 		for _, p := range []*Player{owner, opponent} {
 			revealed := revealTopNCards(p, 2)
@@ -148,7 +148,7 @@ func registerHinterlandsCards() {
 		}
 		_ = opponent
 	}})
-	RegisterCard(&Card{ID: "noble_brigand", Name: "Noble Brigand", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "noble_brigand", HasCoinInText: true, Name: "Noble Brigand", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		if AttackBlocked(opponent) {
 			return
 		}
@@ -167,7 +167,7 @@ func registerHinterlandsCards() {
 			owner.addToDiscard(trashed, 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "nomad_camp", Name: "Nomad Camp", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "nomad_camp", HasCoinInText: true, Name: "Nomad Camp", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Buys += 1
 		owner.Coins += 2
 	}})
@@ -180,7 +180,7 @@ func registerHinterlandsCards() {
 		}
 		return victories / 4
 	}})
-	RegisterCard(&Card{ID: "spice_merchant", Name: "Spice Merchant", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "spice_merchant", HasCoinInText: true, Name: "Spice Merchant", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		if owner.Hand["copper"] > 0 && owner.TrashCardFromHand(kingdom, "copper", 1) {
 			owner.Draw(2)
 			owner.Actions += 1
@@ -190,16 +190,20 @@ func registerHinterlandsCards() {
 		}
 		_ = opponent
 	}})
-	// Trader reaction ("When you would gain a card, you may reveal this
-	// from your hand, to instead gain a Silver") is NOT implemented and
-	// deliberately not faked: it is a REPLACEMENT effect on any gain
-	// while Trader is in hand, not a plain reaction after the gain.
-	// Wave 3 adds WatchGain/WatchTrash/WatchBuy (there is no
-	// WatchDiscard), but WatchGainEffect fires only AFTER the gain has
-	// landed, so it cannot retroactively replace the gained card with
-	// a Silver inside the central Gain* paths; intercepting gains
-	// would need a gain-replacement point in player.go (shared/frozen
-	// here). Trader therefore remains a documented omission.
+	// Trader: PlayAction trashes a hand card and gains a Silver per $1
+	// it costs (unchanged). Reaction (printed text, Module_Trader):
+	// "When you gain a card, you may reveal this from your hand, to
+	// exchange the card for a Silver." Implemented as WatchGainEffect:
+	// when the watcher in Hand is the gainer (owner == other) and
+	// MayDo("trader", default true) allows, find the just-gained copy
+	// in Discard (most recent), else Hand, else Deck top; return it to
+	// its pile (Supply Count++, or unshift onto its ordered queue, or
+	// re-add a pile of 1 if absent) with Cards--, then gain ONE Silver.
+	// Exchange requires a Silver in supply (printed FAQ). The nested
+	// Silver Gain runs inside fireWatchGain (hookDepth > 0), so nested
+	// firings are suppressed and this cannot recurse. (An earlier
+	// Phase-6B version exchanged for Cost-many Silvers and trashed the
+	// card; corrected to the printed text.)
 	RegisterCard(&Card{ID: "trader", Name: "Trader", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeReaction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		trash := owner.chooseTrashFromHand(opponent, kingdom, true)
 		if trash == "" || !owner.TrashCardFromHand(kingdom, trash, 1) {
@@ -208,6 +212,64 @@ func registerHinterlandsCards() {
 		for i := 0; i < MustCard(trash).Cost; i++ {
 			_ = owner.Gain(kingdom, "silver", 1)
 		}
+	}, WatchGainEffect: func(owner, other *Player, kingdom *Kingdom, gainedID string) {
+		if owner == nil || other == nil || kingdom == nil || owner != other {
+			return
+		}
+		if !IsCard(gainedID) {
+			return
+		}
+		if kingdom.PileCountFor("silver") <= 0 {
+			return // cannot exchange without a Silver to take
+		}
+		if !owner.MayDo("trader", other, kingdom, true) {
+			return
+		}
+		removed := false
+		// Discard (Gain path): remove the most recent matching entry.
+		for i := len(owner.Discard) - 1; i >= 0; i-- {
+			if owner.Discard[i] == gainedID {
+				owner.Discard = append(owner.Discard[:i], owner.Discard[i+1:]...)
+				removed = true
+				break
+			}
+		}
+		if !removed && owner.Hand[gainedID] > 0 {
+			owner.Hand[gainedID]--
+			removed = true
+		}
+		if !removed && len(owner.Deck) > 0 && owner.Deck[0] == gainedID {
+			owner.Deck = owner.Deck[1:]
+			removed = true
+		}
+		if !removed {
+			return
+		}
+		if owner.Cards != nil {
+			owner.Cards[gainedID]--
+		}
+		// Return the exchanged card to its pile (printed text).
+		returned := false
+		for group, queue := range kingdom.OrderedQueues {
+			for _, id := range queue {
+				if id == gainedID {
+					kingdom.OrderedQueues[group] = append([]string{gainedID}, queue...)
+					returned = true
+					break
+				}
+			}
+			if returned {
+				break
+			}
+		}
+		if !returned {
+			if pile := kingdom.Supply[gainedID]; pile != nil {
+				pile.Count++
+			} else {
+				kingdom.addSupply(gainedID, 1)
+			}
+		}
+		_ = owner.Gain(kingdom, "silver", 1)
 	}})
 	// Cache (real text): "Worth $3. When you gain this, gain 2 Coppers."
 	RegisterCard(&Card{ID: "cache", Name: "Cache", Cost: 5, Types: cardTypes(CardTypeTreasure), Coin: 3, PlayTreasure: func(owner *Player, quantity int) { owner.Coins += 3 * quantity }, OnGainEffect: func(owner, _ *Player, kingdom *Kingdom) {
@@ -224,13 +286,23 @@ func registerHinterlandsCards() {
 			owner.Deck = append([]string{revealed[i]}, owner.Deck...)
 		}
 	}})
+	// Embassy (module text): "+5 Cards. Discard 3 cards. --- When you
+	// gain this, each other player gains a Silver." PlayAction is the
+	// draw-5/discard-3 part (unchanged); OnGainEffect is the on-gain
+	// part (mandatory for the opponent, nil-opponent safe per the hook
+	// contract: standalone Gain passes a nil opponent).
 	RegisterCard(&Card{ID: "embassy", Name: "Embassy", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(5)
 		for i := 0; i < 3; i++ {
 			_ = owner.DiscardCardFromHand(chooseDiscardCard(owner, opponent, kingdom, false), 1)
 		}
+	}, OnGainEffect: func(owner, opponent *Player, kingdom *Kingdom) {
+		if owner == nil || opponent == nil || kingdom == nil {
+			return
+		}
+		_ = opponent.Gain(kingdom, "silver", 1)
 	}})
-	RegisterCard(&Card{ID: "haggler", Name: "Haggler", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "haggler", HasCoinInText: true, Name: "Haggler", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 	}})
 	RegisterCard(&Card{ID: "highway", Name: "Highway", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
@@ -278,7 +350,7 @@ func registerHinterlandsCards() {
 	// Treasures you have in play onto your deck (in any order)." That is
 	// implementable via OnGainEffect (fires exactly when Mandarin is
 	// gained) and is added below; ownership (Cards) is unchanged.
-	RegisterCard(&Card{ID: "mandarin", Name: "Mandarin", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "mandarin", HasCoinInText: true, Name: "Mandarin", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 3
 		for id, n := range owner.Hand {
 			if n > 0 {
@@ -304,7 +376,7 @@ func registerHinterlandsCards() {
 			owner.Deck = append([]string{treasures[i]}, owner.Deck...)
 		}
 	}})
-	RegisterCard(&Card{ID: "margrave", Name: "Margrave", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "margrave", Name: "Margrave", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(3)
 		owner.Buys += 1
 		if AttackBlocked(opponent) {

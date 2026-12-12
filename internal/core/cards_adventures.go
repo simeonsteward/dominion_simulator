@@ -28,7 +28,9 @@ import "sort"
 //     PopSetAside loop in DurationEffect). Haunted Woods / Swamp Hag
 //     opponent-buy triggers use WatchBuyEffect from DurationMat.
 //     Champion's per-original-Action +1 Action remains omitted (no
-//     ActionPhase hook). Caravan Guard's Reaction has no reaction hook.
+//     ActionPhase hook). Caravan Guard's Reaction is implemented via
+//     WatchPlayEffect (Wave 6) from Hand: see its comment for the
+//     documented off-turn +1 Action deviation.
 //   - Reserve (wiki-verified per card; dominionstrategy.miraheze.org):
 //     the generic Reserve rule is that calling a card MOVES it from the
 //     Tavern mat into play, and it is discarded during Clean-up of the
@@ -69,6 +71,14 @@ import "sort"
 //   - Treasures use PlayTreasureFull (opponent/kingdom available) where the
 //     effect needs them: Treasure Trove gains, Coin of the Realm's Tavern
 //     append, Relic's (omitted) token attack.
+//   - HasCoinInText (Wave 6 / Capitalism): set inline on the 13 Action
+//     cards whose local wiki module text.en contains a +$ amount
+//     (|+[N]| or the split |+|[N] form, including per-X scaling and
+//     next-turn Duration amounts; bare [N] cost references and -[N]
+//     token/cost amounts do not count). The exact ID list is pinned by
+//     TestAdventuresHasCoinInTextList. Treasures and Events are not
+//     flagged (Capitalism's play-as-Treasure path only consumes the
+//     flag on non-Treasure Actions).
 
 func init() {
 	registerAdventuresCards()
@@ -112,7 +122,7 @@ func registerAdventuresCards() {
 
 	// Peasant: +1 Buy, +$1. Exchange into Soldier at Cleanup (coordinator).
 	// Traveller.
-	RegisterCard(&Card{ID: "peasant", Name: "Peasant", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeTraveller), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "peasant", Name: "Peasant", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeTraveller), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Buys += 1
 		owner.Coins += 1
 	}})
@@ -202,7 +212,7 @@ func registerAdventuresCards() {
 	// re-evaluated at each decision point, so a strategy may pick
 	// different modes now vs next turn as the state changes. The
 	// next-turn repeat is DurationEffect on DurationMat (removes one copy).
-	RegisterCard(&Card{ID: "amulet", Name: "Amulet", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "amulet", Name: "Amulet", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		adventuresAmuletChoice(owner, opponent, kingdom)
 		owner.DurationMat = append(owner.DurationMat, "amulet")
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
@@ -211,16 +221,53 @@ func registerAdventuresCards() {
 	}})
 
 	// Caravan Guard: +1 Card, +1 Action. At the start of your next turn,
-	// +$1 (DurationEffect, removes one copy). Reaction (play it when
-	// another player plays an Attack) omitted: the engine has no reaction
-	// hook.
-	RegisterCard(&Card{ID: "caravan_guard", Name: "Caravan Guard", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration, CardTypeReaction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	// +$1 (DurationEffect, removes one copy). Reaction: "When another
+	// player plays an Attack card, you may first play this from your
+	// hand" (wiki-verified), implemented via WatchPlayEffect (Wave 6:
+	// fires from PlayActionFromHand/shadow plays after
+	// FirstActionPlayedID is set; zones include Hand; owner is the
+	// watcher, other is the actor). The watcher must hold a copy in
+	// Hand and not be the actor, the played card must be an Attack,
+	// and the play is gated by MayDo("caravan_guard", other, kingdom,
+	// true) queried on the watcher: a deny leaves the copy in hand.
+	// The reaction plays the copy free-from-hand WITHOUT
+	// PlayActionFromHand (which would consume an Action the watcher
+	// may not have on another player's turn, and re-enter watch
+	// dispatch): Hand--, append to CardsInPlay, then invoke PlayAction
+	// directly (+1 Card/+1 Action now; PlayAction's DurationMat append
+	// makes DurationEffect pay the +$1 at the watcher's next turn
+	// start as usual). Documented deviation: PlayAction grants
+	// Actions++ even when reacted on an opponent's turn; in real rules
+	// (wiki FAQ) +1 Action off-turn does nothing and does not carry
+	// over, but here Actions are only reset (=1) in the owner's own
+	// Cleanup, so the granted Action persists into the owner's next
+	// turn (beneficial vs. real rules). Observer dedup/hookDepth also
+	// bound this to one reaction copy per Attack play in this engine.
+	RegisterCard(&Card{ID: "caravan_guard", Name: "Caravan Guard", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration, CardTypeReaction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.DurationMat = append(owner.DurationMat, "caravan_guard")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 1
 		RemoveDurationEntry(owner, "caravan_guard")
+	}, WatchPlayEffect: func(owner, actor, _ *Player, kingdom *Kingdom, playedID string) {
+		if owner == nil || actor == nil || kingdom == nil || owner == actor {
+			return
+		}
+		if !IsCard(playedID) || !MustCard(playedID).HasType(CardTypeAttack) {
+			return
+		}
+		if owner.Hand["caravan_guard"] <= 0 {
+			return
+		}
+		if !owner.MayDo("caravan_guard", actor, kingdom, true) {
+			return
+		}
+		owner.Hand["caravan_guard"]--
+		owner.CardsInPlay = append(owner.CardsInPlay, "caravan_guard")
+		if card := MustCard("caravan_guard"); card.PlayAction != nil {
+			card.PlayAction(owner, actor, kingdom)
+		}
 	}})
 
 	// Dungeon: +1 Action. Now and at the start of your next turn: draw 2
@@ -405,7 +452,7 @@ func registerAdventuresCards() {
 	// first). Gains made inside either hook have nested On*/Watch*
 	// firings suppressed by hookDepth, so a pick of Messenger itself
 	// does not recurse.
-	RegisterCard(&Card{ID: "messenger", Name: "Messenger", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "messenger", Name: "Messenger", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Buys += 1
 		owner.Coins += 2
 		if len(owner.Deck) > 0 {
@@ -452,7 +499,7 @@ func registerAdventuresCards() {
 	// with no Copper in hand likewise falls back to the coins. Moving a
 	// Copper to the mat only decrements Hand and appends to TavernMat;
 	// Cards is unchanged (mat Coppers still count as owned).
-	RegisterCard(&Card{ID: "miser", Name: "Miser", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "miser", Name: "Miser", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		defaultMode := "coins"
 		if owner.Hand["copper"] > 0 {
 			defaultMode = "mat"
@@ -535,7 +582,7 @@ func registerAdventuresCards() {
 	// may gain a card on top of your deck costing exactly $1 per card
 	// discarded. Heuristic: discard up to 3 cards (chooseDiscardCard),
 	// then gain the exact-cost card if such a pile exists.
-	RegisterCard(&Card{ID: "artificer", Name: "Artificer", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "artificer", Name: "Artificer", Cost: 5, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Coins += 1
@@ -596,7 +643,7 @@ func registerAdventuresCards() {
 	// $3 to $6, and otherwise discards it and gains a Curse. Cards with
 	// Potion in their cost do not cost $3-$6 for this. The opponent part
 	// is AttackBlocked-guarded; the owner's +$5 is not an attack effect.
-	RegisterCard(&Card{ID: "giant", Name: "Giant", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "giant", Name: "Giant", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.JourneyFaceUp = !owner.JourneyFaceUp
 		if !owner.JourneyFaceUp {
 			owner.Coins += 1
@@ -785,7 +832,7 @@ func registerAdventuresCards() {
 	// Swamp Hags by one watcher give one Curse per buy in this engine
 	// (real rules are cumulative per Hag); Hags watched by different
 	// players would each fire.
-	RegisterCard(&Card{ID: "swamp_hag", Name: "Swamp Hag", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "swamp_hag", Name: "Swamp Hag", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeDuration), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.DurationMat = append(owner.DurationMat, "swamp_hag")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 3
@@ -834,7 +881,7 @@ func registerAdventuresCards() {
 	// pile, and the discard step itself gives no bonus (the +1 Buy/+$4
 	// is the on-play part in PlayAction). It LEAVES the mat only when
 	// the >=$2 condition holds; otherwise it stays for a later Buy phase.
-	RegisterCard(&Card{ID: "wine_merchant", Name: "Wine Merchant", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeReserve), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "wine_merchant", Name: "Wine Merchant", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeReserve), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Buys += 1
 		owner.Coins += 4
 		owner.TavernMat = append(owner.TavernMat, "wine_merchant")
@@ -874,7 +921,7 @@ func registerAdventuresCards() {
 	// opponent has gained since their own Cleanup (e.g. Curses from your
 	// Attacks this turn) -- an honest approximation that is usually 0 in
 	// a clean turn order. Not in the Supply (exchange only).
-	RegisterCard(&Card{ID: "treasure_hunter", Name: "Treasure Hunter", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeTraveller), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "treasure_hunter", Name: "Treasure Hunter", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeTraveller), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Actions += 1
 		for i := 0; i < len(opponent.GainedThisTurn); i++ {
 			if !owner.Gain(kingdom, "silver", 1) {
@@ -914,7 +961,7 @@ func registerAdventuresCards() {
 	// Hero: +$2. Gain a Treasure (any Treasure in the Supply, into your
 	// discard pile). Heuristic choice: Gold > Silver > Copper > highest
 	// cost remaining Treasure by Supply. Not in the Supply (exchange only).
-	RegisterCard(&Card{ID: "hero", Name: "Hero", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeTraveller), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "hero", Name: "Hero", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeTraveller), HasCoinInText: true, PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		if gain := adventuresBestTreasure(kingdom); gain != "" {
 			_ = owner.Gain(kingdom, gain, 1)
@@ -946,7 +993,7 @@ func registerAdventuresCards() {
 	// guarded). (This Soldier is not yet in CardsInPlay when PlayAction
 	// runs, so the in-play Attack count is exactly the *other* Attacks.)
 	// Not in the Supply (exchange only).
-	RegisterCard(&Card{ID: "soldier", Name: "Soldier", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeTraveller), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "soldier", Name: "Soldier", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeTraveller), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2 + adventuresCountInPlay(owner, CardTypeAttack)
 		if !AttackBlocked(opponent) && totalInHand(opponent) >= 4 {
 			_ = discardIfAble(opponent, owner, kingdom)
@@ -1008,6 +1055,9 @@ func registerAdventuresCards() {
 	}})
 
 	// Teacher: no on-play bonus. Reserve: put on Tavern mat.
+	// HasCoinInText: its module text.en contains |+|[1] (the "+$1
+	// token" name in the call text), so it matches the file's literal
+	// module-scan criterion above (pinned by the list test).
 	// Call (start of turn): move your +1 Card/+1 Action/+1 Buy/+$1 token
 	// to an Action Supply pile -- REMAINING OMISSION (documented, no
 	// invented effect): there is still no token system (no per-player
@@ -1017,7 +1067,7 @@ func registerAdventuresCards() {
 	// Teacher moves it from the mat into play, discarded that turn -- it
 	// would LEAVE the mat; here, with the call omitted, the mat entry
 	// therefore stays. Teacher is not a Traveller and not in the Supply.
-	RegisterCard(&Card{ID: "teacher", Name: "Teacher", Cost: 6, Types: cardTypes(CardTypeAction, CardTypeReserve), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "teacher", Name: "Teacher", Cost: 6, Types: cardTypes(CardTypeAction, CardTypeReserve), HasCoinInText: true, PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.TavernMat = append(owner.TavernMat, "teacher")
 	}})
 

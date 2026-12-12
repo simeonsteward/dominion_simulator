@@ -701,3 +701,162 @@ func TestAnnexAmountOverrideAndDefaultKeepFive(t *testing.T) {
 	require.Equal(t, []string{"gold", "duchy", "silver", "silver", "estate", "duchy"}, p2.Discard)
 	require.Equal(t, []string{"copper", "copper"}, p2.Deck)
 }
+
+// Wave-6 pool Landmark (module text): Aqueduct moves 1VP from the
+// Silver/Gold piles (the setup-seeded Treasure piles) into a pool on
+// Treasure gains, and a Victory gain takes the whole pool. It is
+// NOT a flat 2VP per Victory gained: a Victory gain with an empty
+// pool pays nothing, and pool tokens left untaken do not score.
+func TestAqueductPoolTokensAndScore(t *testing.T) {
+	p, o, k := newTestPlayers()
+	k.AddLandscape("aqueduct")
+
+	// Setup gains (TurnNumber still 0, as in Initialize) never fire.
+	require.True(t, p.Gain(k, "silver", 1))
+	require.Equal(t, 0, LandmarkTokenCount(p, "aqueduct_pool"))
+	require.Equal(t, 0, MustCard("aqueduct").LandmarkScore(p, o, k))
+
+	p.TurnNumber = 1
+	o.TurnNumber = 1
+	require.True(t, p.Gain(k, "silver", 1))
+	require.True(t, p.Gain(k, "gold", 1))
+	require.Equal(t, 2, LandmarkTokenCount(p, "aqueduct_pool"))
+	require.Equal(t, 0, MustCard("aqueduct").LandmarkScore(p, o, k)) // pool not yet taken
+
+	require.True(t, p.Gain(k, "estate", 1)) // Victory: take the whole pool
+	require.Equal(t, 2, LandmarkTokenCount(p, "aqueduct"))
+	require.Equal(t, 0, LandmarkTokenCount(p, "aqueduct_pool"))
+	require.Equal(t, 2, MustCard("aqueduct").LandmarkScore(p, o, k))
+
+	require.True(t, p.Gain(k, "duchy", 1)) // Victory with empty pool pays 0
+	require.Equal(t, 2, LandmarkTokenCount(p, "aqueduct"))
+
+	// Pools are per-player: the opponent's move/take is independent.
+	require.True(t, o.Gain(k, "gold", 1))
+	require.True(t, o.Gain(k, "province", 1))
+	require.Equal(t, 1, LandmarkTokenCount(o, "aqueduct"))
+	require.Equal(t, 2, LandmarkTokenCount(p, "aqueduct"))
+
+	// Copper's pile is not setup-seeded, so gaining one moves nothing.
+	require.True(t, p.Gain(k, "copper", 1))
+	require.Equal(t, 0, LandmarkTokenCount(p, "aqueduct_pool"))
+}
+
+// Wave-6 pool Landmark (module text): Colonnade pays 2VP when you
+// gain an Action card while a copy of that Action is in play — per
+// copy gained. It is NOT a distinct-card-gained bonus.
+func TestColonnadeCopyInPlayTokensAndScore(t *testing.T) {
+	p, o, k := newTestPlayers()
+	k.AddLandscape("colonnade")
+	p.TurnNumber = 1
+	o.TurnNumber = 1
+	p.CardsInPlay = []string{"village"}
+
+	require.True(t, p.Gain(k, "village", 1)) // copy in play: +2
+	require.Equal(t, 2, LandmarkTokenCount(p, "colonnade"))
+	require.Equal(t, 2, MustCard("colonnade").LandmarkScore(p, o, k))
+
+	require.True(t, p.Gain(k, "smithy", 1)) // no copy in play: +0
+	require.Equal(t, 2, LandmarkTokenCount(p, "colonnade"))
+
+	require.True(t, p.Gain(k, "village", 1)) // each gained copy pays again
+	require.Equal(t, 4, LandmarkTokenCount(p, "colonnade"))
+
+	p.CardsInPlay = append(p.CardsInPlay, "gold")
+	require.True(t, p.Gain(k, "gold", 1)) // non-Action in play: +0
+	require.Equal(t, 4, LandmarkTokenCount(p, "colonnade"))
+
+	require.True(t, o.Gain(k, "village", 1)) // opponent has no Village in play
+	require.Equal(t, 0, LandmarkTokenCount(o, "colonnade"))
+}
+
+// Wave-6 pool Landmarks (module texts): Basilica (+2 per gain while
+// holding $2+, read at watch time), Battlefield (+2 per Victory
+// gained) and Labyrinth (+2 on the second gain of a turn only), plus
+// Defiled Shrine (move 1 per non-Gathering Action gained; a Curse
+// gain takes the whole pool).
+func TestEmpiresPoolLandmarksBasilicaBattlefieldLabyrinthDefiled(t *testing.T) {
+	// Basilica.
+	p, o, k := newTestPlayers()
+	k.AddLandscape("basilica")
+	p.TurnNumber, o.TurnNumber = 1, 1
+	p.Coins = 3
+	require.True(t, p.Gain(k, "copper", 1))
+	require.Equal(t, 2, LandmarkTokenCount(p, "basilica"))
+	require.Equal(t, 2, MustCard("basilica").LandmarkScore(p, o, k))
+	p.Coins = 1
+	require.True(t, p.Gain(k, "copper", 1)) // below $2: +0
+	require.Equal(t, 2, LandmarkTokenCount(p, "basilica"))
+	p.Coins = 2
+	require.True(t, p.Gain(k, "silver", 1))
+	require.Equal(t, 4, LandmarkTokenCount(p, "basilica"))
+
+	// Battlefield.
+	p2, o2, k2 := newTestPlayers()
+	k2.AddLandscape("battlefield")
+	p2.TurnNumber, o2.TurnNumber = 1, 1
+	require.True(t, p2.Gain(k2, "duchy", 1)) // Victory: +2
+	require.Equal(t, 2, LandmarkTokenCount(p2, "battlefield"))
+	require.True(t, p2.Gain(k2, "copper", 1)) // non-Victory: +0
+	require.Equal(t, 2, LandmarkTokenCount(p2, "battlefield"))
+	require.True(t, p2.Gain(k2, "province", 1))
+	require.Equal(t, 4, LandmarkTokenCount(p2, "battlefield"))
+	require.Equal(t, 4, MustCard("battlefield").LandmarkScore(p2, o2, k2))
+	require.True(t, o2.Gain(k2, "estate", 1))
+	require.Equal(t, 2, LandmarkTokenCount(o2, "battlefield"))
+
+	// Labyrinth: exactly the second gain of the turn pays.
+	p3, o3, k3 := newTestPlayers()
+	k3.AddLandscape("labyrinth")
+	p3.TurnNumber = 1
+	require.True(t, p3.Gain(k3, "silver", 1)) // first gain: +0
+	require.Equal(t, 0, LandmarkTokenCount(p3, "labyrinth"))
+	require.True(t, p3.Gain(k3, "copper", 1)) // second gain: +2
+	require.Equal(t, 2, LandmarkTokenCount(p3, "labyrinth"))
+	require.True(t, p3.Gain(k3, "gold", 1)) // third gain: +0
+	require.Equal(t, 2, LandmarkTokenCount(p3, "labyrinth"))
+	require.Equal(t, 2, MustCard("labyrinth").LandmarkScore(p3, o3, k3))
+	p3.GainedThisTurn = nil // next turn (Cleanup resets this in play)
+	require.True(t, p3.Gain(k3, "silver", 1))
+	require.True(t, p3.Gain(k3, "copper", 1))
+	require.Equal(t, 4, LandmarkTokenCount(p3, "labyrinth"))
+
+	// Defiled Shrine.
+	p4, o4, k4 := newTestPlayers()
+	k4.AddLandscape("defiled_shrine")
+	p4.TurnNumber, o4.TurnNumber = 1, 1
+	require.True(t, p4.Gain(k4, "village", 1))
+	require.True(t, p4.Gain(k4, "smithy", 1))
+	require.Equal(t, 2, LandmarkTokenCount(p4, "defiled_shrine_pool"))
+	require.Equal(t, 0, MustCard("defiled_shrine").LandmarkScore(p4, o4, k4))
+	require.True(t, p4.Gain(k4, "temple", 1)) // Gathering pile: moves nothing
+	require.Equal(t, 2, LandmarkTokenCount(p4, "defiled_shrine_pool"))
+	require.True(t, p4.Gain(k4, "curse", 1)) // Curse take: sweep the pool
+	require.Equal(t, 2, LandmarkTokenCount(p4, "defiled_shrine"))
+	require.Equal(t, 0, LandmarkTokenCount(p4, "defiled_shrine_pool"))
+	require.Equal(t, 2, MustCard("defiled_shrine").LandmarkScore(p4, o4, k4))
+	require.True(t, p4.Gain(k4, "curse", 1)) // empty pool: +0
+	require.Equal(t, 2, LandmarkTokenCount(p4, "defiled_shrine"))
+	require.True(t, o4.Gain(k4, "village", 1))
+	require.True(t, o4.Gain(k4, "curse", 1))
+	require.Equal(t, 1, LandmarkTokenCount(o4, "defiled_shrine"))
+	require.Equal(t, 2, LandmarkTokenCount(p4, "defiled_shrine"))
+}
+
+// Wave-6 HasCoinInText: Empires Action cards whose module text has a
+// +$ amount. Bare $ amounts (cost limits/conditions) do not count.
+func TestEmpiresHasCoinInTextFlags(t *testing.T) {
+	for _, id := range []string{
+		"catapult", "chariot_race", "farmers_market", "gladiator",
+		"legionary", "emporium", "sacrifice", "villa", "opulent_castle",
+	} {
+		require.True(t, MustCard(id).HasType(CardTypeAction), id)
+		require.True(t, MustCard(id).HasCoinInText, id)
+	}
+	// engineer/overlord: "up to $N" bare amounts. patrician: "$5 or
+	// more" condition. crown: current module text has no +$ amount
+	// (and it is a Treasure besides, so Capitalism ignores it).
+	for _, id := range []string{"archive", "engineer", "overlord", "patrician", "crown", "wild_hunt"} {
+		require.False(t, MustCard(id).HasCoinInText, id)
+	}
+}

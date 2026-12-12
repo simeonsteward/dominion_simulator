@@ -178,6 +178,39 @@ func TestWorkshopPriorityOnlyNoFallbackGain(t *testing.T) {
 	}
 }
 
+func TestLegacyHasCoinInTextFlags(t *testing.T) {
+	// Phase 6B: HasCoinInText is set from the module en text
+	// (+[N] coin pattern; treasures skipped). Pin a sample across
+	// the legacy expansions, in both directions.
+	truthy := []string{
+		"chancellor", "merchant", "vassal", "militia", "moneylender", "market", "festival",
+		"pawn", "steward", "bridge", "minion", "lighthouse", "salvager", "bazaar",
+		"trade_route", "bishop", "monument", "city", "vault", "goons", "peddler",
+		"fortune_teller", "horse_traders", "harvest", "jester",
+		"duchess", "oasis", "nomad_camp", "mandarin", "haggler",
+	}
+	for _, id := range truthy {
+		if !MustCard(id).HasCoinInText {
+			t.Fatalf("%s must have HasCoinInText (module text has a +coin amount)", id)
+		}
+	}
+	falsy := []string{
+		"cellar", "smithy", "village", "workshop", "chapel", "witch", "laboratory",
+		"courtyard", "masquerade", "diplomat", "torturer", "nobles",
+		"pearl_diver", "warehouse", "caravan", "haven", "ghost_ship",
+		"watchtower", "counting_house", "mint", "rabble", "expand", "forge", "kings_court",
+		"hamlet", "menagerie", "remake", "hunting_party",
+		"develop", "oracle", "scheme", "trader", "embassy", "highway", "margrave", "stables", "border_village",
+		// Treasures are skipped even though their text has coin amounts.
+		"copper", "silver", "gold", "loan", "quarry", "fools_gold", "cache", "horn_of_plenty",
+	}
+	for _, id := range falsy {
+		if MustCard(id).HasCoinInText {
+			t.Fatalf("%s must not have HasCoinInText (no +coin amount in module text, or a Treasure)", id)
+		}
+	}
+}
+
 func TestPoacherDiscardsPerEmptyPile(t *testing.T) {
 	// emptyPileCount rewire pin: exactly the silver and gold piles are
 	// empty, so Poacher discards 2 cards (after drawing 1 Copper).

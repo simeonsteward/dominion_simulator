@@ -1,7 +1,7 @@
 package core
 
 func registerSeasideCards() {
-	RegisterCard(&Card{ID: "lighthouse", HasCoinInText: true, Name: "Lighthouse", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "lighthouse", HasCoinInText: true, Name: "Lighthouse", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Actions += 1
 		owner.Coins += 1
 		owner.NextTurnCoins += 1
@@ -18,7 +18,7 @@ func registerSeasideCards() {
 			owner.Deck = append(owner.Deck[1:], top)
 		}
 	}})
-	RegisterCard(&Card{ID: "ambassador", Name: "Ambassador", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "ambassador", Name: "Ambassador", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		cardID := chooseDiscardCard(owner, opponent, kingdom, false)
 		if cardID == "" || owner.Hand[cardID] <= 0 {
 			return
@@ -41,7 +41,7 @@ func registerSeasideCards() {
 			_ = opponent.Gain(kingdom, cardID, 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "fishing_village", HasCoinInText: true, Name: "Fishing Village", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "fishing_village", HasCoinInText: true, Name: "Fishing Village", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Actions += 2
 		owner.Coins += 1
 		owner.NextTurnActions += 1
@@ -81,12 +81,12 @@ func registerSeasideCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "caravan", Name: "Caravan", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "caravan", Name: "Caravan", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.NextTurnCards += 1
 	}})
-	RegisterCard(&Card{ID: "cutpurse", HasCoinInText: true, Name: "Cutpurse", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "cutpurse", HasCoinInText: true, Name: "Cutpurse", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
 		owner.Coins += 2
 		if !AttackBlocked(opponent) && opponent.Hand["copper"] > 0 {
 			_ = opponent.DiscardCardFromHand("copper", 1)
@@ -103,7 +103,7 @@ func registerSeasideCards() {
 			owner.Coins += cost
 		}
 	}})
-	RegisterCard(&Card{ID: "sea_hag", Name: "Sea Hag", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(_ *Player, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "sea_hag", Name: "Sea Hag", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(_ *Player, opponent *Player, kingdom *Kingdom) {
 		if AttackBlocked(opponent) {
 			return
 		}
@@ -134,11 +134,11 @@ func registerSeasideCards() {
 			_ = owner.GainToHand(kingdom, "silver", 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "merchant_ship", HasCoinInText: true, Name: "Merchant Ship", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "merchant_ship", HasCoinInText: true, Name: "Merchant Ship", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 		owner.NextTurnCoins += 2
 	}})
-	RegisterCard(&Card{ID: "tactician", Name: "Tactician", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "tactician", Name: "Tactician", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		if totalInHand(owner) == 0 {
 			return
 		}
@@ -147,7 +147,7 @@ func registerSeasideCards() {
 		owner.NextTurnActions += 1
 		owner.NextTurnBuys += 1
 	}})
-	RegisterCard(&Card{ID: "wharf", Name: "Wharf", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "wharf", Name: "Wharf", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(2)
 		owner.Buys += 1
 		owner.NextTurnCards += 2
@@ -200,7 +200,7 @@ func registerSeasideCards() {
 	// set-aside if Haven is the only card) to avoid double-counting it.
 	// The mat entry is appended only when a card was actually set aside,
 	// so an empty-hand Haven creates no spurious DurationEffect.
-	RegisterCard(&Card{ID: "haven", Name: "Haven", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "haven", Name: "Haven", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		cardID := chooseDiscardCard(owner, opponent, kingdom, false)
@@ -245,7 +245,7 @@ func registerSeasideCards() {
 	// supply counter, whereas Pirate tokens are per-player mat state.
 	// Kept as the documented approximation; the reveal/trash part
 	// below is guarded as an Attack.
-	RegisterCard(&Card{ID: "pirate_ship", HasCoinInText: true, Name: "Pirate Ship", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "pirate_ship", HasCoinInText: true, Name: "Pirate Ship", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		if AttackBlocked(opponent) {
 			return
 		}
@@ -262,7 +262,7 @@ func registerSeasideCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "ghost_ship", Name: "Ghost Ship", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "ghost_ship", Name: "Ghost Ship", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(2)
 		if AttackBlocked(opponent) {
 			return

@@ -15,17 +15,24 @@ import "sort"
 //     effects live in local registries below, invoked by ID exactly as a
 //     drawn Boon/Hex card would be.
 //   - State cards (Deluded/Envious, Miserable/Twice Miserable, Lost in the
-//     Woods) are omitted entirely: no registration, no faked VP, and no state
-//     storage on Player (player.go has no Deluded/Envious/Miserable/lost-in-
-//     the-woods field), so the Hexes Delusion/Envy/Misery below are no-ops.
-//     None of the five is a Cleanup-draw modification; each lacks a different
-//     read site (see the per-Hex comments): Deluded needs PurchasePhase to
-//     reject Action buys while held, Envious needs the treasure-value calc
-//     to discount Silver/Gold by $1, Miserable/Twice Miserable need a VP()
-//     scoring read (-2 VP, upgraded to -4 on a second Misery), and Lost in
-//     the Woods needs a turn-start discard-for-Boon step in Turn() plus
-//     single-holder tracking. Storing markers in SetAside/VPTokens instead
-//     would be fake state that no engine path reads at the right moment.
+//     Woods) are wired to the Wave-6 Player flags via GainState (player.go):
+//     Delusion/Envy/Misery Hexes gain Deluded/Envious/Miserable on the Hex
+//     target, and Fool's play gains (steals) Lost in the Woods. Engine read
+//     sites are the Wave-6 approximations, not the printed Buy-phase return:
+//     Deluded shortens Cleanup's draw to 3, Envious discounts Silver/Gold
+//     plays by $1 in playTreasureFromHand, and Miserable/Twice Miserable
+//     subtract 2/4 VP in VP(). Remaining deviations: Deluded's printed
+//     "can't buy Actions" (returned at Buy-phase start) and Envious's
+//     Buy-phase-only discount/return have no core read site this wave, so
+//     both flags persist until a plug-in effect replaces them (core
+//     documents the same persistence); Misery is permanent as printed.
+//     Lost in the Woods' turn-start discard-for-Boon runs through a
+//     DurationMat "fool" watcher appended by Fool's own play (see Fool).
+//   - HasCoinInText (Wave-6 Capitalism) is set per module text on the
+//     Action cards carrying a +[] amount: bard, sacred_grove, tracker,
+//     tormentor, conclave, secret_cave (Secret Cave's +$3 is next-turn
+//     but is still a +[] amount in its text). Idol is a Treasure and is
+//     skipped; no other Nocturne Action text has a +[] amount.
 //   - Heirlooms do not replace a starting Copper in RunGame (starting deck
 //     unchanged); they are registered as ordinary Treasure cards and
 //     auto-supply gives them piles like any other card (documented
@@ -43,8 +50,10 @@ import "sort"
 //     consulted when hand >= 4), Faithful Hound on-discard topdeck
 //     (MayDo "faithful_hound", default true), and Werewolf mode
 //     (ChooseMode "werewolf", modes "draw"/"hex", default from the
-//     hand>=5 heuristic). Left as-is: Fool (Boon receipt is mandatory,
-//     no may), Druid (see its comment: a "deck" mode would be
+//     hand>=5 heuristic). Left as-is: Fool (Boon receipt is mandatory
+//     when not holding Lost in the Woods, no may; the Lost turn-start
+//     discard-for-Boon likewise always takes when able -- see Fool),
+//     Druid (see its comment: a "deck" mode would be
 //     meaningless without the 3 set-aside Boons of setup),
 //     Cobbler/Crypt/Vampire gain picks (existing gain-pick helpers),
 //     Shepherd (discarding ALL Victory cards is forced, not a choice),
@@ -247,19 +256,29 @@ var nocturneHexEffects = map[string]nocturneHexEffect{
 			target.Deck = append([]string{"copper"}, target.Deck...)
 		}
 	},
-	// Delusion: take Deluded state (while held you can't buy Actions;
-	// returned at the end of your turn). OMITTED (no-op): Player has no
-	// state storage and PurchasePhase has no Deluded read site to reject
-	// Action buys. Not faked with a SetAside/VPTokens marker: no engine
-	// path reads such a marker at buy time, and Deluded does not change
-	// Cleanup's draw in the real game.
-	"delusion": func(_, _ *Player, _ *Kingdom) {},
-	// Envy: take Envious state (while held, Silver/Gold are worth $1
-	// less; returned at the end of your turn). OMITTED (no-op): no state
-	// storage and no Envious read in the treasure-value calculation
-	// (playTreasureFromHand/PlayTreasures add Coin/PlayTreasure amounts
-	// unconditionally).
-	"envy": func(_, _ *Player, _ *Kingdom) {},
+	// Delusion (module text): "If you don't have Deluded or Envious,
+	// take Deluded." Deluded/Envious is one two-sided State in the real
+	// game, so holding either blocks the other Hex. Wave-6 core read
+	// site: Cleanup draws 3 instead of 5 while Deluded (the printed
+	// Buy-phase return + can't-buy-Actions rider is not modelled; see
+	// file header). nocturneHexOpponent passes target=opponent,
+	// other=hexer, so the state lands on the target.
+	"delusion": func(target, _ *Player, _ *Kingdom) {
+		if target == nil || target.Deluded || target.Envious {
+			return
+		}
+		target.GainState("deluded")
+	},
+	// Envy (module text): "If you don't have Deluded or Envious, take
+	// Envious." Wave-6 core read site: Silver/Gold plays are worth $1
+	// less each in playTreasureFromHand while Envious (printed
+	// Buy-phase-only scope + return not modelled; see file header).
+	"envy": func(target, _ *Player, _ *Kingdom) {
+		if target == nil || target.Deluded || target.Envious {
+			return
+		}
+		target.GainState("envious")
+	},
 	// Famine: reveal top 3; discard Actions; shuffle rest into deck.
 	"famine": func(target, _ *Player, _ *Kingdom) {
 		revealed := revealTopNCards(target, 3)
@@ -358,14 +377,14 @@ var nocturneHexEffects = map[string]nocturneHexEffect{
 			_ = target.Gain(kingdom, bestID, 1)
 		}
 	},
-	// Misery: first Misery -> Miserable (-2 VP), a later Misery upgrades
-	// it to Twice Miserable (-4 VP total); both affect end-game scoring
-	// only. OMITTED (no-op): no misery/state count on Player and VP() has
-	// no state read. Not faked with VPTokens: token adjustments cannot
-	// express the one-step upgrade (a second Misery replaces Miserable,
-	// it does not add another -2) or removal, and would corrupt VP if
-	// misapplied.
-	"misery": func(_, _ *Player, _ *Kingdom) {},
+	// Misery (module text): first Misery -> Miserable; a later Misery
+	// flips it to Twice Miserable (a third does nothing). GainState's
+	// "miserable" transition expresses exactly that upgrade, and VP()
+	// applies -2/-4 as the Wave-6 read site. (The state ID is
+	// "miserable", not the Hex's ID "misery".)
+	"misery": func(target, _ *Player, _ *Kingdom) {
+		target.GainState("miserable")
+	},
 	// Plague: gain a Curse to your hand.
 	"plague": func(target, _ *Player, kingdom *Kingdom) {
 		if kingdom != nil {
@@ -525,7 +544,7 @@ func registerNocturneCards() {
 	// --- Kingdom: Fate (Boons drawn from the real deck via nocturneBoon) ---
 
 	// Bard ($4, Action-Fate): +$2, receive a Boon.
-	RegisterCard(&Card{ID: "bard", Name: "Bard", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeFate), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "bard", Name: "Bard", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeFate), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		nocturneBoon(owner, opponent, kingdom)
 	}})
@@ -553,15 +572,83 @@ func registerNocturneCards() {
 		nocturneBoon(owner, opponent, kingdom)
 	}})
 
-	// Fool ($3, Action-Fate): if you aren't the player with Lost in the
-	// Woods, take it, take 3 Boons, and receive them in any order. Approx
-	// (retained): always 3 Boons drawn in deck order, even while holding
-	// the state (real: playing Fool while holding Lost in the Woods does
-	// nothing); Lost in the Woods itself omitted -- no per-player state
-	// storage / single-holder tracking, and Turn() has no turn-start
-	// discard-a-card-to-receive-a-Boon step for the holder.
+	// Fool ($3, Action-Fate; module text): "If you aren't the player
+	// with Lost in the Woods, take it, take 3 Boons, and receive the
+	// Boons in any order." FAQ: playing Fool while holding Lost in the
+	// Woods does nothing; a non-holder takes the state even from
+	// another player (single holder: the previous holder's flag and
+	// watcher are cleared here). There is no gain/buy trigger on the
+	// printed card, so no OnGainEffect is registered. Approx
+	// (retained): the 3 Boons resolve in deck order, not the player's
+	// chosen order.
+	// Lost in the Woods (module text): "At the start of your turn, you
+	// may discard a card to receive a Boon"; it stays turn after turn
+	// until another player takes it with Fool. Turn() has no state
+	// turn-start step, so the holder's start-of-turn effect rides a
+	// DurationMat "fool" watcher appended by this play (DurationMat-as-
+	// state-watcher hack): Turn fires Fool's DurationEffect once per
+	// entry at the holder's turn start, which discards one card
+	// (heuristic worst card, always taken when able -- the printed
+	// "may" is not modelled) to receive a Boon and keeps the entry
+	// while the flag is held. Hack side effects: Cleanup's DurationMat
+	// retention (snapshot counts by ID) keeps one physical Fool copy
+	// in CardsInPlay on the turn it is played (and during the
+	// opponent's intervening turn); DurationEffect moves that phantom
+	// copy to discard at the holder's next turn start, and a steal
+	// moves the previous holder's phantom at steal time. A flag set
+	// directly via GainState without playing Fool gets no watcher
+	// (this file is the only GainState("lost_in_the_woods") caller).
 	RegisterCard(&Card{ID: "fool", Name: "Fool", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeFate), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+		if owner.LostInTheWoods {
+			return
+		}
+		if opponent != nil {
+			opponent.LostInTheWoods = false
+			RemoveDurationEntry(opponent, "fool")
+			// Drop the previous holder's retained phantom Fool copy
+			// (see DurationEffect note); its watcher is gone, so it
+			// would otherwise linger in play until opponent cleanup.
+			for i, id := range opponent.CardsInPlay {
+				if id == "fool" {
+					opponent.CardsInPlay = append(opponent.CardsInPlay[:i], opponent.CardsInPlay[i+1:]...)
+					opponent.Discard = append(opponent.Discard, id)
+					break
+				}
+			}
+		}
+		owner.GainState("lost_in_the_woods")
+		watched := false
+		for _, id := range owner.DurationMat {
+			if id == "fool" {
+				watched = true
+				break
+			}
+		}
+		if !watched {
+			owner.DurationMat = append(owner.DurationMat, "fool")
+		}
 		for i := 0; i < 3; i++ {
+			nocturneBoon(owner, opponent, kingdom)
+		}
+	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
+		// Discard the phantom Fool retained by the watcher (above).
+		for i, id := range owner.CardsInPlay {
+			if id == "fool" {
+				owner.CardsInPlay = append(owner.CardsInPlay[:i], owner.CardsInPlay[i+1:]...)
+				owner.Discard = append(owner.Discard, id)
+				break
+			}
+		}
+		if !owner.LostInTheWoods {
+			RemoveDurationEntry(owner, "fool")
+			return
+		}
+		// No discard when the Boon deck is known exhausted (a
+		// not-yet-initialized deck still draws via DrawBoon).
+		if kingdom != nil && kingdom.boonDeckOK && len(kingdom.Boons) == 0 {
+			return
+		}
+		if discardIfAble(owner, opponent, kingdom) {
 			nocturneBoon(owner, opponent, kingdom)
 		}
 	}})
@@ -591,7 +678,7 @@ func registerNocturneCards() {
 	// doesn't give +$1 each other player may receive it too (The Field's
 	// and Forest's Gifts, the +$1 Boons, are not shared). Approx: the
 	// opponent's "may" is always taken; the same Boon ID is re-applied.
-	RegisterCard(&Card{ID: "sacred_grove", Name: "Sacred Grove", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeFate), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "sacred_grove", Name: "Sacred Grove", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeFate), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Buys++
 		owner.Coins += 3
 		if id := nocturneBoon(owner, opponent, kingdom); id != "" && id != "the_fields_gift" && id != "the_forests_gift" && opponent != nil {
@@ -603,7 +690,7 @@ func registerNocturneCards() {
 	// cards may go on top of your deck. Approx: Boon only; the
 	// while-in-play topdeck-on-gain rider is an observer-style trigger
 	// with no hook (OnGainEffect fires on the gained card, not Tracker).
-	RegisterCard(&Card{ID: "tracker", Name: "Tracker", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeFate), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "tracker", Name: "Tracker", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeFate), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins++
 		nocturneBoon(owner, opponent, kingdom)
 	}})
@@ -665,7 +752,7 @@ func registerNocturneCards() {
 	// Tormentor ($5, Action-Attack-Doom): +$2. If you have no other cards in
 	// play gain an Imp, otherwise each other player receives the next Hex.
 	// "No other cards in play" is CardsInPlay before this card is appended.
-	RegisterCard(&Card{ID: "tormentor", Name: "Tormentor", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeDoom), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "tormentor", Name: "Tormentor", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeDoom), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		if kingdom == nil {
 			return
@@ -934,7 +1021,7 @@ func registerNocturneCards() {
 
 	// Conclave ($4, Action): +$2. You may play an Action card from your hand
 	// that you don't have a copy of in play; if you do, +1 Action.
-	RegisterCard(&Card{ID: "conclave", Name: "Conclave", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "conclave", Name: "Conclave", Cost: 4, Types: cardTypes(CardTypeAction), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		if nocturnePlayUnplayedAction(owner, opponent, kingdom, "conclave") {
 			owner.Actions++
@@ -1025,7 +1112,7 @@ func registerNocturneCards() {
 	// discard, PlayAction appends Secret Cave to DurationMat and
 	// DurationEffect pays +$3 and removes the entry; heuristic (retained):
 	// discard 3 whenever holding 3+ cards.
-	RegisterCard(&Card{ID: "secret_cave", Name: "Secret Cave", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "secret_cave", Name: "Secret Cave", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), HasCoinInText: true, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions++
 		if totalInHand(owner) < 3 {
@@ -1259,7 +1346,7 @@ func registerNocturneCards() {
 	// Duration Action found this way appends its own DurationMat entry
 	// when played and so correctly survives that Cleanup via retention.
 	// (Spirit type has no CardType constant and is not set.)
-	RegisterCard(&Card{ID: "ghost", Name: "Ghost", Cost: 4, Types: cardTypes(CardTypeNight, CardTypeDuration), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "ghost", Name: "Ghost", Cost: 4, Types: cardTypes(CardTypeNight, CardTypeDuration, CardTypeSpirit), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		for {
 			id, ok := owner.RemoveTopDeck()
 			if !ok {
@@ -1290,7 +1377,7 @@ func registerNocturneCards() {
 	// Imp ($2*, Action-Spirit; from Devil's Workshop/Tormentor/Exorcist):
 	// +2 Cards; you may play an Action card from your hand that you don't
 	// have a copy of in play.
-	RegisterCard(&Card{ID: "imp", Name: "Imp", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "imp", Name: "Imp", Cost: 2, Types: cardTypes(CardTypeAction, CardTypeSpirit), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(2)
 		nocturnePlayUnplayedAction(owner, opponent, kingdom, "imp")
 	}})
@@ -1319,7 +1406,7 @@ func registerNocturneCards() {
 	// Will-o'-Wisp ($0*, Action-Spirit; from Exorcist/Boons): +1 Card +1
 	// Action; reveal the top card of your deck - if it costs $2 or less put
 	// it into your hand. Approx: a revealed card costing more is discarded.
-	RegisterCard(&Card{ID: "will_o_wisp", Name: "Will-o'-Wisp", Cost: 0, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "will_o_wisp", Name: "Will-o'-Wisp", Cost: 0, Types: cardTypes(CardTypeAction, CardTypeSpirit), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions++
 		id, ok := owner.RemoveTopDeck()
@@ -1335,7 +1422,7 @@ func registerNocturneCards() {
 
 	// Zombie Apprentice ($3, Action-Zombie; played by Necromancer): you may
 	// trash an Action card from your hand for +3 Cards and +1 Action.
-	RegisterCard(&Card{ID: "zombie_apprentice", Name: "Zombie Apprentice", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "zombie_apprentice", Name: "Zombie Apprentice", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeZombie), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		if kingdom == nil {
 			return
 		}
@@ -1355,7 +1442,7 @@ func registerNocturneCards() {
 
 	// Zombie Mason ($3, Action-Zombie; played by Necromancer): trash the top
 	// card of your deck; you may gain a card costing up to $1 more than it.
-	RegisterCard(&Card{ID: "zombie_mason", Name: "Zombie Mason", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "zombie_mason", Name: "Zombie Mason", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeZombie), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		if kingdom == nil {
 			return
 		}
@@ -1384,7 +1471,7 @@ func registerNocturneCards() {
 	// Zombie Spy ($3, Action-Zombie; played by Necromancer): +1 Card +1
 	// Action; look at the top card of your deck - discard it or put it back.
 	// Approx choice: discard Curses/Victory cards, put others back on top.
-	RegisterCard(&Card{ID: "zombie_spy", Name: "Zombie Spy", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "zombie_spy", Name: "Zombie Spy", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeZombie), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions++
 		id, ok := owner.RemoveTopDeck()
