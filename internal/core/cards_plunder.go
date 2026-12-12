@@ -1,6 +1,9 @@
 package core
 
-import "sort"
+import (
+	"sort"
+	"strconv"
+)
 
 // Dominion: Plunder (2022) — 40 Kingdom cards + 15 Loot treasures.
 // Texts/costs/types verified against the Dominion Wiki card data
@@ -42,19 +45,21 @@ import "sort"
 //   so they get no supply pile and no selection slot, and
 //   selectTraitsForGame (game.go) attaches at most 2 to distinct
 //   Action/Treasure Kingdom piles via Kingdom.Traits. Implemented
-//   here: Cheap (TraitCostMod -1), and TraitGainEffect for Cursed,
-//   Hasty, Nearby, Pious (MayDo-gated) and Rich (see the Traits
-//   section at the bottom for the per-trait mapping). The other
-//   nine (Fated, Fawning, Friendly, Inherited, Inspiring, Patient,
-//   Reckless, Shy, Tireless) are registered with nil effect fields —
-//   documented deferrals, not partial fakes: their texts need
-//   dispatch Wave 6 does not provide (trait-aware shuffle /
-//   turn-start / cleanup-hand steps, Watch* hooks on the traited
-//   cards or a trait watcher zone, a setup replacement), because
-//   trait cards sit in no watcher zone (CardsInPlay / DurationMat /
-//   TavernMat / Hand / Projects / Landscapes — observers.go) and
-//   never enter Kingdom.Landscapes. TraitBuyEffect is nil on all 15
-//   (no Plunder trait text is buy-triggered; module-verified).
+//   here: Cheap (TraitCostMod -1), TraitGainEffect for Cursed,
+//   Hasty, Nearby, Pious (MayDo-gated) and Rich, and — via the
+//   Wave-7 dispatch (trait watcher zone + TraitTurnStartHand /
+//   TraitCleanupHand / TraitShuffle / TraitPostDraw / TraitPlay
+//   steps; see docs/mechanics-hooks.md "Wave 7") — Fated
+//   (TraitShuffleEffect), Fawning (WatchGainEffect on the trait
+//   card), Friendly + Patient (TraitCleanupHandEffect; Patient
+//   also DurationEffect), Inspiring + Reckless (TraitPlayEffect;
+//   Reckless also TraitPostDrawEffect), Shy
+//   (TraitTurnStartHandEffect) and Tireless (TraitPostDrawEffect).
+//   Inherited stays field-less: it is core setup
+//   (applyInheritedTraitSetup in game.go, verified against its
+//   module text; see its registration below). TraitBuyEffect is
+//   nil on all 15 (no Plunder trait text is buy-triggered;
+//   module-verified).
 //
 // HasCoinInText (Wave 6 / Capitalism): set inline on the 34 Plunder
 // Kingdom/Loot cards whose module text.en contains a +$ amount
@@ -510,6 +515,207 @@ func plunderPopHastySetAside(owner *Player, kingdom *Kingdom) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// --- Wave-7 trait helpers (Phase 7B plug-in) ---
+
+// plunderTraitTurnMarker is the per-turn scratch key Friendly/Shy
+// use to enforce their once-per-turn FAQ limits: the TraitCleanupHand /
+// TraitTurnStartHand steps fire PER COPY, so the limit lives here.
+// The marker sits in owner.LandmarkTokens ("<trait>:<turn>") and is
+// checked-and-set (see plunderTraitTurnUsed/plunderMarkTraitTurnUsed)
+// before any mutation, so a re-entrant firing in the same turn cannot
+// take the effect twice. Keys accumulate one per turn per player
+// (a few dozen entries per game; LandmarkTokens has no other
+// per-player scratch use for traits).
+func plunderTraitTurnMarker(owner *Player, traitID string) string {
+	turn := 0
+	if owner != nil {
+		turn = owner.TurnNumber
+	}
+	return traitID + ":" + strconv.Itoa(turn)
+}
+
+func plunderTraitTurnUsed(owner *Player, traitID string) bool {
+	return LandmarkTokenCount(owner, plunderTraitTurnMarker(owner, traitID)) > 0
+}
+
+func plunderMarkTraitTurnUsed(owner *Player, traitID string) {
+	AddLandmarkToken(owner, plunderTraitTurnMarker(owner, traitID), 1)
+}
+
+// plunderPilesWithTrait returns the sorted, de-duplicated pile IDs
+// whose Kingdom.Traits value is traitID (IDs normalized like
+// TraitOf / inheritedTraitedPiles). A split pile records its trait
+// under BOTH halves, so both pile IDs appear here.
+func plunderPilesWithTrait(kingdom *Kingdom, traitID string) []string {
+	if kingdom == nil || len(kingdom.Traits) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var piles []string
+	for pileID, tid := range kingdom.Traits {
+		if normalizeSetupID(tid) != traitID {
+			continue
+		}
+		pileID = normalizeSetupID(pileID)
+		if pileID == "" || seen[pileID] {
+			continue
+		}
+		seen[pileID] = true
+		piles = append(piles, pileID)
+	}
+	sort.Strings(piles)
+	return piles
+}
+
+// plunderHasCopyInPlay reports whether owner has a copy of id in
+// CardsInPlay (Inspiring's "don't have a copy of in play" test;
+// DurationMat-retained copies are in CardsInPlay too, so they count).
+func plunderHasCopyInPlay(owner *Player, id string) bool {
+	if owner == nil {
+		return false
+	}
+	for _, cid := range owner.CardsInPlay {
+		if cid == id {
+			return true
+		}
+	}
+	return false
+}
+
+// plunderPickFriendlyGain picks the pile Friendly gains from: a
+// Friendly-traited pile the owner's BuyPriority ranks first
+// (PileAvailable + condition), else the first available
+// Friendly pile with a DIFFERENT name than the discarded copy
+// (the split-pile trade-up the module FAQ allows), else the first
+// available Friendly pile (sorted). "" when nothing can be gained.
+func plunderPickFriendlyGain(owner, opponent *Player, kingdom *Kingdom, discardedID string) string {
+	piles := plunderPilesWithTrait(kingdom, "friendly")
+	if len(piles) == 0 {
+		return ""
+	}
+	isFriendly := make(map[string]bool, len(piles))
+	for _, id := range piles {
+		isFriendly[id] = true
+	}
+	if owner != nil && owner.Priorities != nil {
+		for _, priority := range owner.Priorities.BuyPriority {
+			id := normalizeSetupID(priority.CardID)
+			if isFriendly[id] && kingdom.PileAvailable(id) && choiceCondition(priority.Condition, owner, opponent, kingdom) {
+				return id
+			}
+		}
+	}
+	for _, id := range piles {
+		if id != discardedID && kingdom.PileAvailable(id) {
+			return id
+		}
+	}
+	for _, id := range piles {
+		if kingdom.PileAvailable(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+// plunderPickInspiringAction picks the Action Inspiring plays free:
+// an Action in hand with no copy in CardsInPlay (the just-played
+// Inspiring copy is already in play, so a same-name copy in hand is
+// excluded automatically). ActionPlayPriority order first, else the
+// highest-cost eligible Action (ties by ID).
+func plunderPickInspiringAction(owner, opponent *Player, kingdom *Kingdom) string {
+	if owner == nil {
+		return ""
+	}
+	eligible := func(id string) bool {
+		return owner.Hand[id] > 0 && IsCard(id) && MustCard(id).HasType(CardTypeAction) && !plunderHasCopyInPlay(owner, id)
+	}
+	if owner.Priorities != nil {
+		for _, priority := range owner.Priorities.ActionPlayPriority {
+			if eligible(priority.CardID) && choiceCondition(priority.Condition, owner, opponent, kingdom) {
+				return priority.CardID
+			}
+		}
+	}
+	best := ""
+	bestCost := -1
+	ids := make([]string, 0, len(owner.Hand))
+	for id, n := range owner.Hand {
+		if n > 0 && eligible(id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if c := MustCard(id).Cost; c > bestCost {
+			bestCost = c
+			best = id
+		}
+	}
+	return best
+}
+
+// plunderPopPatientSetAside removes and returns the first SetAside
+// entry belonging to a pending Patient play: a card whose pile is
+// traited Patient in this kingdom (PopSetAside predicate on
+// TraitOf). With a nil kingdom the trait cannot be checked, so the
+// first Action/Treasure set-aside entry is taken instead (the
+// Hasty fallback; direct calls outside Turn have no kingdom).
+// Caveat (shared flat zone, as with Hasty): SetAside is ungrouped,
+// so a Patient-traited card stored by Cage/Grotto/Quartermaster
+// ahead of the Patient cards can be popped by mistake, and a
+// Patient card consumed by one of those effects before its turn
+// start simply fails to pop here.
+func plunderPopPatientSetAside(owner *Player, kingdom *Kingdom) (string, bool) {
+	if owner == nil {
+		return "", false
+	}
+	return PopSetAside(owner, func(id string) bool {
+		if kingdom == nil {
+			return IsCard(id) && (MustCard(id).HasType(CardTypeAction) || MustCard(id).HasType(CardTypeTreasure))
+		}
+		traitID, ok := kingdom.TraitOf(id)
+		return ok && normalizeSetupID(traitID) == "patient"
+	})
+}
+
+// plunderReturnCopyToPile returns one just-discarded copy of cardID
+// to its supply pile (Reckless's return half): the most recent copy
+// leaves owner's Discard, ownership (Cards) drops by one, and the
+// copy goes back — Supply Count++ for a normal pile (creating a
+// Count-1 pile when absent), or unshifted onto the front of its
+// ordered queue for a queued pile. This mirrors Trader's return
+// logic (cards_hinterlands.go). Returns false without touching
+// ownership when no copy is in Discard (e.g. the copy was drawn
+// into the cleanup hand during a mid-draw reshuffle).
+// Caveat (Trader-shared): neither path restores EmptyPilesTo /
+// GameState if the pile/queue had just emptied — the returned copy
+// revives the stock without un-counting the empty pile.
+func plunderReturnCopyToPile(owner *Player, kingdom *Kingdom, cardID string) bool {
+	if owner == nil || kingdom == nil || cardID == "" {
+		return false
+	}
+	if !plunderRemoveFromDiscard(owner, cardID) {
+		return false
+	}
+	if owner.Cards != nil && owner.Cards[cardID] > 0 {
+		owner.Cards[cardID]--
+	}
+	if group, queued := kingdom.orderedGroupOf(cardID); queued {
+		kingdom.OrderedQueues[group] = append([]string{cardID}, kingdom.OrderedQueues[group]...)
+		return true
+	}
+	if pile := kingdom.Supply[cardID]; pile != nil {
+		pile.Count++
+		return true
+	}
+	if kingdom.Supply == nil {
+		kingdom.Supply = map[string]*SupplyPile{}
+	}
+	kingdom.Supply[cardID] = &SupplyPile{CardID: cardID, Count: 1}
+	return true
 }
 
 // plunderPickActionFromHand picks a heuristic Action from hand:
@@ -2335,15 +2541,27 @@ func registerPlunderCards() {
 	// nested gains landing but their hooks suppressed by the shared
 	// hookDepth guard (see fireTraitGain, supply.go). TraitBuyEffect
 	// is nil on all 15: no Plunder trait text is buy-triggered
-	// (module-verified). The nine documented deferrals below keep
-	// every effect field nil — registering a Watch*/Cleanup*/etc.
-	// field on a trait card would never fire, because observers.go
-	// scans only CardsInPlay/DurationMat/TavernMat/Hand/Projects
-	// (per player) and Kingdom.Landscapes (shared), and trait cards
-	// are in none of those zones (they live only in Kingdom.Traits).
-	// Implementing them needs a future wave's dispatch (named per
-	// trait) or Watch*/Cleanup* fields on the traited cards
-	// themselves checking TraitOf — edits outside this file.
+	// (module-verified).
+	//
+	// Phase 7B plug-in (Wave-7 dispatch, docs/mechanics-hooks.md):
+	// the nine Wave-6 deferrals below now carry their Wave-7 fields
+	// on the TRAIT cards — signature
+	// func(owner, opponent, kingdom, cardID) with cardID = the
+	// traited pile's ID, owner = that copy's owner. Fated:
+	// TraitShuffleEffect (once per distinct pile in deck). Fawning:
+	// WatchGainEffect (the Wave-7 trait watcher zone queues trait
+	// IDs from Kingdom.Traits with owner == other == actor, so it
+	// fires at all). Friendly/Patient: TraitCleanupHandEffect
+	// (per copy in hand at cleanup step 3b). Patient's next-turn
+	// play: DurationEffect on the trait card (Hasty pattern).
+	// Inspiring/Reckless: TraitPlayEffect (from noteActionPlayed,
+	// WatchPlay first). Reckless return + Tireless: TraitPostDraw-
+	// Effect (after the cleanup draw, per copy discarded from
+	// play). Shy: TraitTurnStartHandEffect (per copy in hand at
+	// Turn start). Friendly/Shy once-per-turn FAQ limits are
+	// plug-in gates via a LandmarkTokens turn marker
+	// (plunderTraitTurnMarker). Inherited remains field-less core
+	// setup (game.go, verified below).
 
 	// Cheap (module: "Cheap cards cost [1] less."): the pile's coin
 	// cost is reduced by $1 for the whole game. Kingdom.EffectiveCost
@@ -2368,44 +2586,100 @@ func registerPlunderCards() {
 	}})
 
 	// Fated (module: "When shuffling, you may look through the cards
-	// and reveal Fated cards to put them on the top or bottom.") —
-	// DEFERRED, no effect fields set. Missing dispatch: a
-	// trait-aware shuffle step. The only shuffle hook
-	// (OnShuffleEffect, landscapes.go) runs for owned Projects
-	// only, and Fated needs the choice made while shuffling the
-	// other cards normally (post-shuffle top/bottom placement of
-	// revealed Fated cards would also be an approximation). A
-	// future wave needs shuffle() to scan Kingdom.Traits values
-	// (its kingdom is only p.lastKingdom, and may be nil).
-	RegisterCard(&Card{ID: "fated", Name: "Fated", Cost: 0, Types: cardTypes(CardTypeTrait)})
+	// and reveal Fated cards to put them on the top or bottom.";
+	// FAQ: any number, split top/bottom, other cards shuffled
+	// normally): TraitShuffleEffect — the Wave-7 shuffle step fires
+	// ONCE PER DISTINCT traited pile ID in the shuffled deck, and
+	// this effect moves ONE copy of that pile to the TOP of the
+	// deck (first copy found; the rest stay shuffled). Heuristic /
+	// deviations (documented): the top/bottom split and the
+	// multi-copy choice are the player's in the real game — the
+	// engine default always takes the top (no MayDo/bottom policy
+	// is consulted), and with several copies only one is placed;
+	// Patron's reveal-for-Coffers FAQ interaction is not modelled
+	// (revealing happens implicitly via the move, no Coffers).
+	RegisterCard(&Card{ID: "fated", Name: "Fated", Cost: 0, Types: cardTypes(CardTypeTrait), TraitShuffleEffect: func(owner, _ *Player, _ *Kingdom, cardID string) {
+		if owner == nil {
+			return
+		}
+		for i, id := range owner.Deck {
+			if id == cardID {
+				owner.Deck = append(owner.Deck[:i], owner.Deck[i+1:]...)
+				owner.Deck = append([]string{cardID}, owner.Deck...)
+				break
+			}
+		}
+	}})
 
 	// Fawning (module: "When you gain a Province, gain a Fawning
-	// card."; FAQ: mandatory) — DEFERRED, no effect fields set.
-	// The trigger is gaining a Province anywhere, not gaining from
-	// the traited pile, so TraitGainEffect (which fires only for
-	// the traited pile — and Province, a Basic pile, can never be
-	// traited) cannot express it. The Wave-6 checklist's route —
-	// a WatchGainEffect on the Province card checking Kingdom.Traits
-	// values for "fawning", then gaining that pile — lives in the
-	// Province registration (cards_base.go), outside this phase's
-	// files, and a WatchGainEffect on this trait card itself would
-	// never fire (no watcher zone contains trait cards; see the
-	// section header). Needs either that shared edit or a trait
-	// watcher zone in observers.go (Wave-7 core item).
-	RegisterCard(&Card{ID: "fawning", Name: "Fawning", Cost: 0, Types: cardTypes(CardTypeTrait)})
+	// card."; FAQ: mandatory): WatchGainEffect on the trait card
+	// (the Wave-7 trait watcher zone queues it with
+	// owner == other == actor, so the gainer is the one who
+	// gains). When the gained ID is Province, gain one copy from
+	// the first AVAILABLE pile traited Fawning (sorted pile order;
+	// for a split pile the trait sits on both halves and only the
+	// available top segment can be taken — the gain lands inside
+	// the watcher, so its own hooks are suppressed by hookDepth).
+	// Deviation (documented): WatchGain fires once per GAIN EVENT,
+	// not per copy, so a single Gain(province, 2) call gains one
+	// Fawning card where the printed per-copy trigger would gain
+	// two; separate gains each fire. No MayDo gate (mandatory).
+	RegisterCard(&Card{ID: "fawning", Name: "Fawning", Cost: 0, Types: cardTypes(CardTypeTrait), WatchGainEffect: func(owner, _ *Player, kingdom *Kingdom, gainedID string) {
+		if owner == nil || kingdom == nil || gainedID != "province" {
+			return
+		}
+		for _, pile := range plunderPilesWithTrait(kingdom, "fawning") {
+			if kingdom.PileAvailable(pile) {
+				_ = owner.Gain(kingdom, pile, 1)
+				break
+			}
+		}
+	}})
 
 	// Friendly (module: "At the start of your Clean-up phase, you
 	// may discard a Friendly card to gain a Friendly card."; FAQ:
-	// one per turn this way) — DEFERRED, no effect fields set.
-	// Missing dispatch: a cleanup-start hand step that scans the
-	// hand for cards whose pile is traited Friendly. CleanupEffect
-	// fires per in-play copy only, cleanup's automatic hand discard
-	// fires no discard hooks, and WatchDiscardEffect on this trait
-	// card would never fire (no watcher zone) and would be post-hoc
-	// besides. Needs a shared cleanup-start trait step that
-	// discards one Friendly hand card, then gains another Friendly
-	// card (possibly a different name on a split pile).
-	RegisterCard(&Card{ID: "friendly", Name: "Friendly", Cost: 0, Types: cardTypes(CardTypeTrait)})
+	// one per turn this way; a split pile may trade names):
+	// TraitCleanupHandEffect (cleanup step 3b, fires per traited
+	// hand copy BEFORE the hand discard, so a copy put into hand
+	// by a CleanupEffect is included). Once-per-turn gate: the
+	// LandmarkTokens marker "friendly:<TurnNumber>" is
+	// checked-and-set (plunderTraitTurnUsed) BEFORE discarding, so
+	// later per-copy firings this turn are no-ops. The "may" is
+	// MayDo("friendly", default true) — discarding a hand copy
+	// that cleanup would discard anyway for a gained copy is
+	// normally free. The discard routes through
+	// discardCardFromHand (its OnDiscard/WatchDiscard hooks fire);
+	// the gain goes to the discard pile (usual Gain) from the
+	// pile plunderPickFriendlyGain chooses (BuyPriority first,
+	// else a different-named available Friendly pile — the
+	// split-pile trade — else the same pile). Bookkeeping: the
+	// gain lands AFTER the GainedThisTurn reset, so the entries
+	// it records are trimmed back to the pre-gain length — the
+	// Friendly gain belongs to the ENDING turn and must not
+	// pollute next turn's gained-tracking (Hermit-style checks).
+	RegisterCard(&Card{ID: "friendly", Name: "Friendly", Cost: 0, Types: cardTypes(CardTypeTrait), TraitCleanupHandEffect: func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+		if owner == nil || kingdom == nil || owner.Hand[cardID] < 1 {
+			return
+		}
+		if plunderTraitTurnUsed(owner, "friendly") {
+			return
+		}
+		if !owner.MayDo("friendly", opponent, kingdom, true) {
+			return
+		}
+		gain := plunderPickFriendlyGain(owner, opponent, kingdom, cardID)
+		if gain == "" {
+			return
+		}
+		plunderMarkTraitTurnUsed(owner, "friendly")
+		if !owner.discardCardFromHand(cardID, 1, opponent, kingdom) {
+			return
+		}
+		gainedBefore := len(owner.GainedThisTurn)
+		if owner.Gain(kingdom, gain, 1) {
+			owner.GainedThisTurn = owner.GainedThisTurn[:gainedBefore]
+		}
+	}})
 
 	// Hasty (module: "When you gain a Hasty card, set it aside, and
 	// play it at the start of your next turn."): TraitGainEffect
@@ -2453,32 +2727,60 @@ func registerPlunderCards() {
 	}})
 
 	// Inherited (module: "Setup: You start the game with an
-	// Inherited card in place of a starting card you choose.") —
-	// DEFERRED, no effect fields set. Missing dispatch: a setup
-	// replacement step. selectTraitsForGame only records
-	// Kingdom.Traits; setupStartingDecks (game.go) handles the
-	// Heirloom/Shelter replacements only, and there is no hook a
-	// trait card could use to swap a starting Copper/Estate for a
-	// copy from the Inherited pile. Needs a shared setup step
-	// (traits are assigned before starting decks in RunGame, so
-	// the pile's identity is known by then).
+	// Inherited card in place of a starting card you choose.";
+	// FAQ: replaced Estates to the box, split treated as one pile
+	// dealt in turn order, never "gained") — VERIFIED core setup,
+	// no effect fields set (update of the Wave-6 deferral): this
+	// is a setup rule, not a hook. selectTraitsForGame records
+	// Kingdom.Traits BEFORE setupStartingDecks in RunGame, and
+	// applyInheritedTraitSetup (game.go) then replaces one
+	// starting Estate per player with a copy of the
+	// Inherited-traited pile (Gain under hookDepth so it is not a
+	// gain, GainedThisTurn rolled back, game-end counters
+	// restored; a split pile's bottom half is skipped so one
+	// Estate is replaced per player). Documented core deviations
+	// (see game.go): replacement happens after Initialize's
+	// shuffle/draw (the Estate is removed from wherever it sits),
+	// Estates only (Shelter decks skipped), replacement to discard.
+	// Nothing for this file to wire beyond keeping the trait card
+	// registered.
 	RegisterCard(&Card{ID: "inherited", Name: "Inherited", Cost: 0, Types: cardTypes(CardTypeTrait)})
 
 	// Inspiring (module: "After playing an Inspiring card on your
 	// turn, you may play an Action from your hand that you don't
 	// have a copy of in play."; FAQ: played free after resolving
-	// the Inspiring card) — DEFERRED, no effect fields set. The
-	// trigger is PLAYING the traited pile's card, which
-	// TraitGainEffect/TraitBuyEffect cannot see, and a
-	// WatchPlayEffect on this trait card would never fire (no
-	// watcher zone contains trait cards). The checklist's route —
-	// a self WatchPlayEffect on the traited pile's cards checking
-	// TraitOf(playedID) == "inspiring", then PlayCardFromHandFree
-	// on a hand Action with no copy in CardsInPlay — needs fields
-	// on every potentially traited card (edits across card files)
-	// or a trait watcher zone in observers.go scanning
-	// Kingdom.Traits values. Needs that Wave-7 dispatch.
-	RegisterCard(&Card{ID: "inspiring", Name: "Inspiring", Cost: 0, Types: cardTypes(CardTypeTrait)})
+	// the Inspiring card; a different-named Inspiring card on a
+	// split pile can itself trigger): TraitPlayEffect — by the
+	// time noteActionPlayed fires, the Inspiring card has resolved
+	// and sits in CardsInPlay, so the same-name exclusion is
+	// automatic. Picks via plunderPickInspiringAction
+	// (ActionPlayPriority, else highest cost), gated by
+	// MayDo("inspiring", default true), and plays it free with
+	// PlayCardFromHandFree (no Action consumed). PlayCardFrom-
+	// HandFree does not re-enter noteActionPlayed, so the chained
+	// play calls owner.noteActionPlayed explicitly afterwards
+	// (Wave-7 sketch): its WatchPlay/TraitPlay fire normally,
+	// which is what lets a different-named Inspiring split half
+	// chain a further free Action — bounded because every chained
+	// play puts a new name into CardsInPlay and removes a hand
+	// card. Deviations (documented): the "after_action" reserve
+	// step still runs only once, after the whole trait batch (the
+	// chained play gets no reserve call of its own); the chained
+	// play cannot be the turn's first Action (FirstActionPlayedID
+	// was already recorded by the Inspiring play itself), which
+	// matches the printed "after playing" timing.
+	RegisterCard(&Card{ID: "inspiring", Name: "Inspiring", Cost: 0, Types: cardTypes(CardTypeTrait), TraitPlayEffect: func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+		if owner == nil || kingdom == nil {
+			return
+		}
+		pick := plunderPickInspiringAction(owner, opponent, kingdom)
+		if pick == "" || !owner.MayDo("inspiring", opponent, kingdom, true) {
+			return
+		}
+		if PlayCardFromHandFree(owner, opponent, kingdom, pick) {
+			owner.noteActionPlayed(pick, opponent, kingdom)
+		}
+	}})
 
 	// Nearby (module: "When you gain a Nearby card, +1 Buy."; FAQ:
 	// each time): TraitGainEffect grants +1 Buy per gained copy
@@ -2492,14 +2794,77 @@ func registerPlunderCards() {
 	// Patient (module: "At the start of your Clean-up phase, you may
 	// set aside Patient cards from your hand, to play them at the
 	// start of your next turn."; FAQ: any number at once, played
-	// together at the next turn's start) — DEFERRED, no effect
-	// fields set. Missing dispatch: the same cleanup-start hand
-	// step Friendly needs (set aside any number of hand cards whose
-	// pile is traited Patient). The next-turn play half could then
-	// reuse Hasty's DurationMat-token + DurationEffect mechanism,
-	// but with no cleanup-start step there is nothing to trigger
-	// it from. Needs that shared step.
-	RegisterCard(&Card{ID: "patient", Name: "Patient", Cost: 0, Types: cardTypes(CardTypeTrait)})
+	// together as ONE start-of-turn effect before other
+	// start-of-turn effects; cards put into hand at cleanup start
+	// (Improve trashing a Patient Fortress) included; a card that
+	// can't normally be played goes into play and does nothing
+	// else): TraitCleanupHandEffect sets each traited hand copy
+	// aside (SetAsideFromHand; the copy survives the hand discard
+	// because it left Hand) and appends one "patient" DurationMat
+	// token per copy — the "may" is MayDo("patient", default true)
+	// per copy. This trait card's DurationEffect (Hasty pattern):
+	// the FIRST token firing removes ALL patient tokens (later
+	// snapshot firings this Turn see none and no-op) and plays
+	// exactly that many pending cards, in SetAside order, as one
+	// batch — each popped via PopSetAside with a
+	// TraitOf(id)=="patient" predicate (plunderPopPatientSetAside),
+	// moved SetAside -> Hand (the pop already removed it from
+	// SetAside, so the hand increment is the TakeFromSetAside
+	// move), then played free: Actions via PlayCardFromHandFree,
+	// Treasures via playTreasureFromHand (coins land before the
+	// Action phase, as printed), anything else simply enters
+	// CardsInPlay with no effect (Territory FAQ). Caveats
+	// (documented): SetAside is a shared flat zone — a
+	// Patient-traited card stored by Cage/Grotto/Quartermaster
+	// ahead of the Patient cards can be popped instead, and the
+	// batch plays in SetAside order (the real order is the
+	// player's); the batch is one DurationEffect firing, so other
+	// DurationMat entries AHEAD of the patient tokens still fire
+	// first (the FAQ wants Patient before other start-of-turn
+	// effects); Patient plays invoke effects directly and do not
+	// fire noteActionPlayed, so WatchPlay/TraitPlay (e.g. an
+	// Inspiring Patient card's free play) do not trigger for them
+	// — the same approximation as Hasty.
+	RegisterCard(&Card{ID: "patient", Name: "Patient", Cost: 0, Types: cardTypes(CardTypeTrait), TraitCleanupHandEffect: func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+		if owner == nil || kingdom == nil || owner.Hand[cardID] < 1 {
+			return
+		}
+		if !owner.MayDo("patient", opponent, kingdom, true) {
+			return
+		}
+		if owner.SetAsideFromHand(cardID) {
+			plunderAppendDurationMat(owner, "patient", 1)
+		}
+	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
+		if owner == nil {
+			return
+		}
+		pending := plunderCountDurationMat(owner, "patient")
+		if pending == 0 {
+			return
+		}
+		plunderRemoveAllDurationMat(owner, "patient")
+		for i := 0; i < pending; i++ {
+			id, ok := plunderPopPatientSetAside(owner, kingdom)
+			if !ok || !IsCard(id) {
+				break
+			}
+			if owner.Hand == nil {
+				owner.Hand = map[string]int{}
+			}
+			owner.Hand[id]++
+			card := MustCard(id)
+			switch {
+			case card.HasType(CardTypeAction):
+				_ = PlayCardFromHandFree(owner, opponent, kingdom, id)
+			case card.HasType(CardTypeTreasure):
+				_ = owner.playTreasureFromHand(id, 1, opponent, kingdom)
+			default:
+				owner.Hand[id]--
+				owner.CardsInPlay = append(owner.CardsInPlay, id)
+			}
+		}
+	}})
 
 	// Pious (module: "When you gain a Pious card, you may trash a
 	// card from your hand."; FAQ: each time you gain one):
@@ -2535,18 +2900,46 @@ func registerPlunderCards() {
 	// Reckless (module: "Follow the instructions of played Reckless
 	// cards twice. When discarding one from play, return it to its
 	// pile."; FAQ: instructions followed entirely, then again;
-	// still only 1 card played) — DEFERRED, no effect fields set.
-	// Both halves need per-play / per-discard-from-play dispatch on
-	// the TRAITED cards: a WatchPlayEffect re-invocation checking
-	// TraitOf(playedID) == "reckless", and a CleanupEffect checking
-	// the trait and returning the copy to its pile instead of the
-	// discard pile (with the ordered-queue caveat that a queued
-	// front cannot be un-popped). Neither can live on this trait
-	// card: TraitGain/TraitBuy do not fire on plays, and trait
-	// cards are in no watcher or in-play zone. Needs WatchPlay +
-	// CleanupEffect fields on traited cards or a trait dispatch
-	// zone in the shared hooks.
-	RegisterCard(&Card{ID: "reckless", Name: "Reckless", Cost: 0, Types: cardTypes(CardTypeTrait)})
+	// still only 1 card played, both iterations count as e.g. the
+	// first play; skipping the instructions (Way/Enchantress) also
+	// skips the doubling but not the return): TraitPlayEffect
+	// re-invokes the played card's PlayAction DIRECTLY, once —
+	// not PlayActionFromHand (no extra Action, no noteActionPlayed
+	// re-entry, still 1 card played; the copy is already in
+	// CardsInPlay, effect-then-move order untouched). The return
+	// half is TraitPostDrawEffect: per copy discarded from play
+	// this cleanup, plunderReturnCopyToPile removes it from
+	// Discard, drops ownership, and returns it to its pile
+	// (Supply Count++, or unshift onto its ordered queue — the
+	// Trader mirror). Deviations (documented): WatchPlay watchers
+	// fire BEFORE this second iteration (spec-mandated dispatch
+	// order), so after-play watchers (Frigate-style) see the play
+	// between iterations where the FAQ wants them after both;
+	// TraitPlay is Action-only dispatch, so a Reckless TREASURE's
+	// instructions are never doubled here (its return half still
+	// fires); a copy a CleanupEffect moved out of play (Scheme
+	// topdeck) is excluded from PostDraw and so fails to return —
+	// which matches the module FAQ; a copy drawn into the new
+	// hand during the cleanup draw (mid-draw reshuffle) is no
+	// longer in Discard and its return is missed (the
+	// CleanupEffect-on-traited-cards route would not have this
+	// hole but needs fields on every traitable card file);
+	// queue unshift puts a returned bottom-half split copy on the
+	// queue front, and neither return path restores EmptyPilesTo
+	// if the pile had just emptied (Trader-shared caveat).
+	RegisterCard(&Card{ID: "reckless", Name: "Reckless", Cost: 0, Types: cardTypes(CardTypeTrait), TraitPlayEffect: func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+		if owner == nil || !IsCard(cardID) {
+			return
+		}
+		if fn := MustCard(cardID).PlayAction; fn != nil {
+			fn(owner, opponent, kingdom)
+		}
+	}, TraitPostDrawEffect: func(owner, _ *Player, kingdom *Kingdom, cardID string) {
+		if owner == nil || kingdom == nil {
+			return
+		}
+		_ = plunderReturnCopyToPile(owner, kingdom, cardID)
+	}})
 
 	// Rich (module: "When you gain a Rich card, gain a Silver.";
 	// FAQ: each time): TraitGainEffect gains a Silver per gained
@@ -2561,29 +2954,58 @@ func registerPlunderCards() {
 	}})
 
 	// Shy (module: "At the start of your turn, you may discard one
-	// Shy card for +2 Cards."; FAQ: one per turn this way) —
-	// DEFERRED, no effect fields set. Missing dispatch: a
-	// turn-start hand step scanning the hand for a card whose pile
-	// is traited Shy. TurnStartEffect (landscapes.go) runs only for
-	// owned Projects and activated prophecies; DurationEffect runs
-	// only for DurationMat entries, and Shy has no in-play copy to
-	// key a mat entry off at turn start; a TurnStartEffect on this
-	// trait card would never fire (trait cards are in no scanned
-	// zone). Needs a shared turn-start trait step over
-	// Kingdom.Traits.
-	RegisterCard(&Card{ID: "shy", Name: "Shy", Cost: 0, Types: cardTypes(CardTypeTrait)})
+	// Shy card for +2 Cards."; FAQ: one per turn this way):
+	// TraitTurnStartHandEffect (fires per traited hand copy at
+	// Turn start, after DurationEffects). Once-per-turn gate: the
+	// LandmarkTokens marker "shy:<TurnNumber>" is
+	// checked-and-set before discarding, so only the first copy's
+	// firing draws. The "may" is MayDo("shy", default true). The
+	// discard routes through discardCardFromHand (discard hooks
+	// fire) and only a successful discard draws the 2 cards — a
+	// draw that reshuffles fires TraitShuffle nested, which the
+	// Wave-7 guard policy allows (the batch runs at hookDepth 0).
+	RegisterCard(&Card{ID: "shy", Name: "Shy", Cost: 0, Types: cardTypes(CardTypeTrait), TraitTurnStartHandEffect: func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+		if owner == nil || kingdom == nil || owner.Hand[cardID] < 1 {
+			return
+		}
+		if plunderTraitTurnUsed(owner, "shy") {
+			return
+		}
+		if !owner.MayDo("shy", opponent, kingdom, true) {
+			return
+		}
+		plunderMarkTraitTurnUsed(owner, "shy")
+		if owner.discardCardFromHand(cardID, 1, opponent, kingdom) {
+			owner.Draw(2)
+		}
+	}})
 
 	// Tireless (module: "When you discard a Tireless card from
 	// play, set it aside, and put it onto your deck at end of
 	// turn."; FAQ: mandatory, and you draw your next hand before
-	// putting the card onto your deck) — DEFERRED, no effect fields
-	// set. Needs a CleanupEffect on the traited cards checking
-	// TraitOf(id) == "tireless" plus a post-draw end-of-turn step:
-	// CleanupEffects run before cleanup's draw-5, so topdecking
-	// there would let the card be drawn immediately, contrary to
-	// the FAQ. Neither half can live on this trait card (not in
-	// play; no watcher/cleanup zone). Needs per-card CleanupEffect
-	// fields on traited cards or shared trait cleanup dispatch,
-	// including the post-draw placement step.
-	RegisterCard(&Card{ID: "tireless", Name: "Tireless", Cost: 0, Types: cardTypes(CardTypeTrait)})
+	// putting the card onto your deck; if something else moves the
+	// card when it's discarded from play (Scheme), Tireless does
+	// not apply): TraitPostDrawEffect — cleanup step 5b runs
+	// AFTER the draw-5, so the FAQ ordering holds by construction
+	// (a CleanupEffect topdeck would have been drawn immediately,
+	// contrary to the FAQ; PostDraw copies are exactly the
+	// step-4 discard-from-play copies, so Scheme-moved copies are
+	// excluded, matching the FAQ). Per firing: remove the most
+	// recent copy of cardID from Discard and prepend it to the
+	// deck top (the set-aside is instantaneous in this engine —
+	// the copy is located in Discard, never in a set-aside zone).
+	// Deviations (documented): with several Tireless copies the
+	// firings run in discard order and each prepends, so the LAST
+	// discarded ends on top — the real order of split-pile copies
+	// is the player's choice; a copy drawn into the cleanup hand
+	// during a mid-draw reshuffle is no longer in Discard and is
+	// missed (same Reckless hole).
+	RegisterCard(&Card{ID: "tireless", Name: "Tireless", Cost: 0, Types: cardTypes(CardTypeTrait), TraitPostDrawEffect: func(owner, _ *Player, _ *Kingdom, cardID string) {
+		if owner == nil {
+			return
+		}
+		if plunderRemoveFromDiscard(owner, cardID) {
+			owner.Deck = append([]string{cardID}, owner.Deck...)
+		}
+	}})
 }
