@@ -17,23 +17,99 @@ type PlayerPriorities struct {
 	BuyPriority          []CardCondition
 	ActionPlayPriority   []CardCondition
 	TreasurePlayPriority []CardCondition
-	DiscardPriority      []CardCondition
-	TrashPriority        []CardCondition
+	// Phase-2 mechanics foundation: NightPlayPriority is used by
+	// NightPhase (falling back to Night entries in ActionPlayPriority when
+	// empty). EventBuyPriority/ProjectBuyPriority are used by the
+	// landscape buy path in PurchasePhase (after the card-buy loop; see
+	// PurchasePhase). All zero-value compatible.
+	NightPlayPriority  []CardCondition
+	EventBuyPriority   []CardCondition
+	ProjectBuyPriority []CardCondition
+	// SpendFavors (Wave 3): when true, PurchasePhase spends 1 favor per
+	// ally landscape with a FavorEffect (once per ally per phase) and
+	// calls it. Zero value false preserves all existing behaviour.
+	SpendFavors bool
+	// Legacy priority lists kept for backward compatibility.
+	DiscardPriority []CardCondition
+	TrashPriority   []CardCondition
+	// Explicit intent-aware priorities.
+	MandatoryDiscardPriority  []CardCondition
+	BeneficialDiscardPriority []CardCondition
+	MandatoryTrashPriority    []CardCondition
+	BeneficialTrashPriority   []CardCondition
+	// Wave 5 choice policy (see choices.go): strategy overrides for
+	// per-card "may" toggles, mode choices, and amount choices. All
+	// zero-value compatible: nil means no overrides and the engine's
+	// default policy applies everywhere.
+	MayPriority    []CardCondition
+	ModePriority   []ModeChoice
+	AmountPriority []AmountChoice
 }
 
 type Player struct {
-	Deck            []string
-	CardsInPlay     []string
-	Discard         []string
-	Hand            map[string]int
-	Cards           map[string]int
-	Name            string
-	TurnNumber      int
-	Actions         int
-	Buys            int
-	Coins           int
-	VPTokens        int
-	MerchantBonus   int
+	Deck          []string
+	CardsInPlay   []string
+	Discard       []string
+	Hand          map[string]int
+	Cards         map[string]int
+	Name          string
+	TurnNumber    int
+	Actions       int
+	Buys          int
+	Coins         int
+	VPTokens      int
+	MerchantBonus int
+	Potions       int
+	Debt          int
+	Coffers       int
+	Villagers     int
+	Favors        int
+	Exile         []string
+	// SetAside holds cards set aside by duration-style effects (Gear,
+	// Archive, Crypt, Haven): a dedicated zone separate from Exile.
+	// Cards (owned total) is unchanged by moves to/from SetAside; see
+	// SetAsideFromHand / TakeFromSetAside.
+	SetAside  []string
+	TavernMat []string
+	// ExtraTurns (Wave 3): number of extra turns queued for this player;
+	// RunGame consumes one after each of this player's turns and keeps
+	// the same player current. SkipNextTurn makes RunGame skip this
+	// player's next turn (no Turn call, TurnNumber unchanged).
+	// NoBuyThisTurn blocks all buys in the current turn's PurchasePhase
+	// (debt/coffers/favors still resolve, end-of-buy still fires); it is
+	// cleared by cleanup at the end of that turn. PendingNoBuy is the
+	// contract for granters (e.g. Mission): set it together with
+	// ExtraTurns++; RunGame copies it into NoBuyThisTurn when the extra
+	// turn starts, so cleanup clearing the CURRENT turn's flag does not
+	// eat the extra turn's no-buy.
+	ExtraTurns    int
+	SkipNextTurn  bool
+	NoBuyThisTurn bool
+	PendingNoBuy  bool
+	// lastKingdom is the kingdom association recorded at Turn start for
+	// contexts without a kingdom parameter (shuffle's OnShuffleEffect).
+	lastKingdom *Kingdom
+	// DurationMat holds card IDs kept in play across Cleanup (one entry per
+	// kept copy). DurationEffect fires for each entry at Turn start;
+	// Cleanup retains that many copies of each ID in CardsInPlay.
+	DurationMat    []string
+	GainedThisTurn []string
+	BoughtThisTurn []string
+	JourneyFaceUp  bool
+	// OverpayCap caps the overpayment in PurchasePhase: 0 means unlimited
+	// (all leftover coins, the pre-existing behaviour); >0 caps the
+	// overpaid amount at that many coins.
+	OverpayCap int
+	// Projects holds the IDs of project landscape cards this player has
+	// bought (each at most once; see HasProject). Projects are not cards
+	// gained into the deck: buying one appends here and fires its
+	// ProjectEffect once.
+	Projects []string
+	// SunTokens is this player's sun-token count, accumulated via
+	// AdvanceSun. Tokens are not spent or reset when a prophecy
+	// activates; plug-in prophecies encode their own conditions via
+	// SunCost thresholds.
+	SunTokens       int
 	CostReduction   int
 	NextTurnCards   int
 	NextTurnActions int
@@ -47,12 +123,13 @@ func NewPlayer(name string, p *PlayerPriorities, rng *rand.Rand) *Player {
 	if rng == nil {
 		rng = rand.New(rand.NewSource(1))
 	}
-	return &Player{Hand: map[string]int{}, Cards: map[string]int{}, Name: name, Priorities: p, Rng: rng}
+	return &Player{Hand: map[string]int{}, Cards: map[string]int{}, Name: name, Priorities: p, Rng: rng, JourneyFaceUp: true}
 }
 
 func (p *Player) addToDiscard(cardID string, n int) {
 	for i := 0; i < n; i++ {
 		p.Discard = append(p.Discard, cardID)
+		p.GainedThisTurn = append(p.GainedThisTurn, cardID)
 	}
 	p.Cards[cardID] += n
 }
@@ -71,6 +148,23 @@ func (p *Player) shuffle() {
 	p.Deck = append(p.Deck, p.Discard...)
 	p.Discard = nil
 	p.Rng.Shuffle(len(p.Deck), func(i, j int) { p.Deck[i], p.Deck[j] = p.Deck[j], p.Deck[i] })
+	// Shadow cards go face-down to the bottom of the deck (stable
+	// partition: relative order within each group is preserved). Unknown
+	// IDs are treated as non-shadow and never panic.
+	var others, shadows []string
+	for _, cardID := range p.Deck {
+		if IsCard(cardID) && MustCard(cardID).HasType(CardTypeShadow) {
+			shadows = append(shadows, cardID)
+		} else {
+			others = append(others, cardID)
+		}
+	}
+	p.Deck = append(others, shadows...)
+	// Wave 3: owned Projects' OnShuffleEffects run after the shuffle and
+	// Shadow partition (Star Chart pattern). opponent is nil and
+	// kingdom is lastKingdom (nil outside Turn-driven play); see
+	// fireOnShuffleProjectEffects in landscapes.go.
+	p.fireOnShuffleProjectEffects()
 }
 
 func (p *Player) Draw(n int) {
@@ -89,36 +183,155 @@ func (p *Player) Draw(n int) {
 }
 
 func (p *Player) Gain(k *Kingdom, cardID string, n int) bool {
+	return p.gainInternal(k, cardID, n, nil)
+}
+
+// gainInternal is Gain with an explicit opponent for the OnGainEffect
+// hook. Standalone Gain passes nil (documented); PurchasePhase passes the
+// real opponent.
+func (p *Player) gainInternal(k *Kingdom, cardID string, n int, opponent *Player) bool {
 	if !k.RemoveFromSupply(cardID, n) {
 		return false
 	}
 	p.addToDiscard(cardID, n)
+	fireOnGain(k, p, opponent, cardID, n)
+	// Wave 3: observer watchers fire after the gained card's own
+	// OnGainEffect (once per unique watcher per gain call; see
+	// observers.go). Suppressed while a hook is firing (hookDepth).
+	fireWatchGain(k, p, opponent, cardID)
 	return true
 }
 
+// Cleanup runs turn cleanup with no opponent/kingdom context (hook
+// implementations for CleanupEffect receive nil for both; see cleanup).
 func (p *Player) Cleanup() {
+	p.cleanup(nil, nil)
+}
+
+// cleanup is Cleanup with opponent/kingdom context for CleanupEffect.
+// Turn calls this with the real opponent and kingdom.
+//
+// Wave-3 order (see docs/mechanics-hooks.md):
+//  1. Traveller exchange on the live CardsInPlay.
+//  2. CleanupEffects for the non-retained in-play copies, with
+//     GainedThisTurn/BoughtThisTurn still intact. DurationMat snapshot
+//     counts decide retention (exactly n of m >= n copies are retained
+//     and skip their CleanupEffect); DurationMat itself is unchanged
+//     here. Effects iterate a snapshot but may mutate the LIVE
+//     CardsInPlay/Hand/Deck/Discard (e.g. remove their own copy to
+//     topdeck/exile/trash it) — those mutations are honoured below.
+//  3. Reset GainedThisTurn/BoughtThisTurn to nil.
+//  4. Discard the live Hand, then discard the LIVE CardsInPlay remainder
+//     minus the retained copies. A copy removed/topdecked/exiled by a
+//     CleanupEffect therefore does not also land in the discard pile.
+//  5. Draw 5 and reset Actions/Buys/Coins/MerchantBonus/CostReduction
+//     and NoBuyThisTurn (the no-buy flag belongs to the ending turn;
+//     PendingNoBuy for a queued extra turn is untouched).
+//
+// The hand discard does not fire OnDiscardEffect, as before.
+func (p *Player) cleanup(opponent *Player, kingdom *Kingdom) {
+	// Traveller exchange, before CardsInPlay are discarded below. Each
+	// traveller in play is exchanged for the next traveller: ownership
+	// (Cards) moves from the old to the new card and the entry in
+	// CardsInPlay is replaced, so the upgraded card reaches Discard
+	// exactly once via the normal CardsInPlay discard. champion and
+	// teacher are terminal (no entry as a key) and are not exchanged.
+	// This is a plain string-map lookup: no MustCard call is made, so
+	// unregistered IDs in CardsInPlay cannot panic here.
+	travellerExchange := map[string]string{
+		"page":            "treasure_hunter",
+		"peasant":         "soldier",
+		"soldier":         "fugitive",
+		"fugitive":        "disciple",
+		"disciple":        "teacher",
+		"treasure_hunter": "warrior",
+		"warrior":         "hero",
+		"hero":            "champion",
+	}
+	for i, cardID := range p.CardsInPlay {
+		next, ok := travellerExchange[cardID]
+		if !ok {
+			continue
+		}
+		if p.Cards != nil {
+			p.Cards[cardID]--
+			p.Cards[next]++
+		}
+		p.CardsInPlay[i] = next
+	}
+	// DurationMat retention counts (snapshot before CleanupEffects, so
+	// effects modifying DurationMat do not change this cleanup's
+	// retention). fireKeep decides which snapshot copies skip their
+	// CleanupEffect; keep is preserved for the live remainder below.
+	keep := map[string]int{}
+	for _, cardID := range p.DurationMat {
+		keep[cardID]++
+	}
+	fireKeep := map[string]int{}
+	for cardID, count := range keep {
+		fireKeep[cardID] = count
+	}
+	inPlay := append([]string(nil), p.CardsInPlay...)
+	for _, cardID := range inPlay {
+		if fireKeep[cardID] > 0 {
+			fireKeep[cardID]--
+			continue
+		}
+		if IsCard(cardID) {
+			if fn := MustCard(cardID).CleanupEffect; fn != nil {
+				fn(p, opponent, kingdom)
+			}
+		}
+	}
+	// Tracking resets only AFTER CleanupEffects, so Hermit-style
+	// "bought/gained nothing this turn" checks work inside the hook.
+	// Every Cleanup resets them (Initialize's fresh player included:
+	// its gains are recorded, no CleanupEffects run, tracking cleared).
+	p.GainedThisTurn = nil
+	p.BoughtThisTurn = nil
+	// Discard the live hand (copies an effect moved into/out of Hand are
+	// honoured), then the live in-play remainder minus retained copies.
 	for cardID, count := range p.Hand {
 		for i := 0; i < count; i++ {
 			p.Discard = append(p.Discard, cardID)
 		}
 	}
 	p.Hand = map[string]int{}
-	p.Discard = append(p.Discard, p.CardsInPlay...)
-	p.CardsInPlay = nil
+	var retained []string
+	for _, cardID := range p.CardsInPlay {
+		if keep[cardID] > 0 {
+			keep[cardID]--
+			retained = append(retained, cardID)
+			continue
+		}
+		p.Discard = append(p.Discard, cardID)
+	}
+	p.CardsInPlay = retained
 	p.Draw(5)
 	p.Actions = 1
 	p.Buys = 1
 	p.Coins = 0
 	p.MerchantBonus = 0
 	p.CostReduction = 0
+	// The no-buy flag applies to the turn that just ended.
+	p.NoBuyThisTurn = false
 }
 
 func (p *Player) PlayTreasureFromHand(cardID string, n int) bool {
+	return p.playTreasureFromHand(cardID, n, nil, nil)
+}
+
+// playTreasureFromHand is PlayTreasureFromHand with opponent/kingdom
+// context for PlayTreasureFull. PlayTreasures threads the real values;
+// direct PlayTreasureFromHand calls pass nil for both.
+func (p *Player) playTreasureFromHand(cardID string, n int, opponent *Player, kingdom *Kingdom) bool {
 	card := MustCard(cardID)
 	if !card.HasType(CardTypeTreasure) || p.Hand[cardID] < n {
 		return false
 	}
-	if card.PlayTreasure != nil {
+	if card.PlayTreasureFull != nil {
+		card.PlayTreasureFull(p, opponent, kingdom, n)
+	} else if card.PlayTreasure != nil {
 		card.PlayTreasure(p, n)
 	}
 	if cardID == "silver" && n > 0 && p.MerchantBonus > 0 {
@@ -143,6 +356,8 @@ func (p *Player) PlayActionFromHand(cardID string, opponent *Player, kingdom *Ki
 	p.Actions--
 	p.Hand[cardID]--
 	p.CardsInPlay = append(p.CardsInPlay, cardID)
+	// Reserve cards on the Tavern mat may trigger after any action play.
+	p.CallReserve("after_action", opponent, kingdom)
 	return true
 }
 
@@ -152,6 +367,120 @@ func (p *Player) ActionPhase(opponent *Player, kingdom *Kingdom) {
 		for _, priority := range p.Priorities.ActionPlayPriority {
 			if p.Hand[priority.CardID] >= 1 && priority.Condition(p, opponent, kingdom) {
 				if p.PlayActionFromHand(priority.CardID, opponent, kingdom) {
+					played = true
+					break
+				}
+			}
+		}
+		if played {
+			continue
+		}
+		// No hand action was playable: a Shadow action on top of the deck
+		// may be played (see tryPlayShadowFromDeck).
+		if p.tryPlayShadowFromDeck(opponent, kingdom) {
+			continue
+		}
+		break
+	}
+}
+
+// tryPlayShadowFromDeck plays the deck's top card if it is a Shadow Action
+// and some ActionPlayPriority entry for that ID has a true Condition
+// (a matching priority entry is required; with no matching entry the card
+// is not played). Each successful play consumes one deck card and one
+// Action, so the ActionPhase loop is naturally bounded.
+func (p *Player) tryPlayShadowFromDeck(opponent *Player, kingdom *Kingdom) bool {
+	if p.Actions < 1 || len(p.Deck) == 0 {
+		return false
+	}
+	top := p.Deck[0]
+	if !IsCard(top) {
+		return false
+	}
+	card := MustCard(top)
+	if !card.HasType(CardTypeShadow) || !card.HasType(CardTypeAction) {
+		return false
+	}
+	allowed := false
+	for _, priority := range p.Priorities.ActionPlayPriority {
+		if priority.CardID == top && priority.Condition(p, opponent, kingdom) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return false
+	}
+	p.Deck = p.Deck[1:]
+	p.Actions--
+	p.CardsInPlay = append(p.CardsInPlay, top)
+	if card.PlayAction != nil {
+		card.PlayAction(p, opponent, kingdom)
+	}
+	p.CallReserve("after_action", opponent, kingdom)
+	return true
+}
+
+// CallReserve invokes the ReserveEffect of every distinct TavernMat entry
+// snapshot with the given trigger ("turn_start" / "after_action"). Entries
+// whose cards are unknown or have no ReserveEffect are skipped. Effects
+// may modify TavernMat (typically removing their own copy); CallReserve
+// does not auto-remove anything and iterates a snapshot.
+func (p *Player) CallReserve(trigger string, opponent *Player, kingdom *Kingdom) {
+	snapshot := append([]string(nil), p.TavernMat...)
+	for _, cardID := range snapshot {
+		if !IsCard(cardID) {
+			continue
+		}
+		if fn := MustCard(cardID).ReserveEffect; fn != nil {
+			fn(p, opponent, kingdom, trigger)
+		}
+	}
+}
+
+// PlayNightFromHand plays one Night card from hand: it requires the Night
+// type, consumes no Action, moves the card hand -> CardsInPlay, and calls
+// the card's PlayAction effect if set (mirroring PlayActionFromHand's
+// effect-then-move order). It does not trigger CallReserve("after_action")
+// (that hook is for actions only). Unknown IDs return false instead of
+// panicking, so priority scans can probe safely.
+func (p *Player) PlayNightFromHand(cardID string, opponent *Player, kingdom *Kingdom) bool {
+	if !IsCard(cardID) {
+		return false
+	}
+	card := MustCard(cardID)
+	if !card.HasType(CardTypeNight) || p.Hand[cardID] < 1 {
+		return false
+	}
+	if card.PlayAction != nil {
+		card.PlayAction(p, opponent, kingdom)
+	}
+	p.Hand[cardID]--
+	p.CardsInPlay = append(p.CardsInPlay, cardID)
+	return true
+}
+
+// NightPhase plays Night cards from hand, repeating until no priority
+// entry plays. It uses NightPlayPriority if non-empty; otherwise it falls
+// back to the ActionPlayPriority entries whose cards are Night type
+// (compatibility for strategies that list Night cards as actions).
+func (p *Player) NightPhase(opponent *Player, kingdom *Kingdom) {
+	if p.Priorities == nil {
+		return
+	}
+	priorities := p.Priorities.NightPlayPriority
+	if len(priorities) == 0 {
+		for _, priority := range p.Priorities.ActionPlayPriority {
+			if IsCard(priority.CardID) && MustCard(priority.CardID).HasType(CardTypeNight) {
+				priorities = append(priorities, priority)
+			}
+		}
+	}
+	for {
+		played := false
+		for _, priority := range priorities {
+			if p.Hand[priority.CardID] >= 1 && priority.Condition(p, opponent, kingdom) {
+				if p.PlayNightFromHand(priority.CardID, opponent, kingdom) {
 					played = true
 					break
 				}
@@ -167,13 +496,62 @@ func (p *Player) PlayTreasures(opponent *Player, kingdom *Kingdom) {
 	for _, priority := range p.Priorities.TreasurePlayPriority {
 		n := p.Hand[priority.CardID]
 		if n > 0 && priority.Condition(p, opponent, kingdom) {
-			_ = p.PlayTreasureFromHand(priority.CardID, n)
+			_ = p.playTreasureFromHand(priority.CardID, n, opponent, kingdom)
 		}
 	}
 }
 
+// endOfBuyPhase is the Wave-3 end-of-buy step: owned Projects'
+// EndOfBuyEffects, then CallReserve("end_of_buy", ...) (Wine Merchant).
+// It runs exactly once per PurchasePhase call, on every exit path
+// (debt-blocked, no-buy, nil priorities, and normal completion) — the
+// buy phase still ends even when nothing could be bought.
+func (p *Player) endOfBuyPhase(opponent *Player, kingdom *Kingdom) {
+	p.fireEndOfBuyProjectEffects(opponent, kingdom)
+	p.CallReserve("end_of_buy", opponent, kingdom)
+}
+
 func (p *Player) PurchasePhase(opponent *Player, kingdom *Kingdom) {
+	// Pay off Debt with coins on hand before buying anything.
+	for p.Debt > 0 && p.Coins > 0 {
+		p.Debt--
+		p.Coins--
+	}
+	// Spend Coffers at the start of the buy phase.
+	p.Coins += p.Coffers
+	p.Coffers = 0
+	// Wave 3: favor spending right after the coffers conversion (before
+	// the debt/no-buy returns below, so it is not a "buy"). One favor
+	// per ally landscape with a FavorEffect, once per PurchasePhase;
+	// see spendFavorEffects in landscapes.go.
+	p.spendFavorEffects(opponent, kingdom)
+	if p.Debt > 0 {
+		p.endOfBuyPhase(opponent, kingdom)
+		return
+	}
+	// Wave 3: NoBuyThisTurn (e.g. a Mission extra turn) blocks every
+	// card/event/project buy. Debt payment and coffers above still
+	// happened, favor spending above still happened (spending a favor
+	// is not buying), and the end-of-buy step still fires. The flag is
+	// cleared by cleanup at the end of this turn.
+	if p.NoBuyThisTurn {
+		p.endOfBuyPhase(opponent, kingdom)
+		return
+	}
+	if p.Priorities == nil {
+		p.endOfBuyPhase(opponent, kingdom)
+		return
+	}
 	for p.Buys > 0 {
+		// A previous buy this phase may have incurred Debt; pay it
+		// (with any remaining coins) before any further buy.
+		for p.Debt > 0 && p.Coins > 0 {
+			p.Debt--
+			p.Coins--
+		}
+		if p.Debt > 0 {
+			break
+		}
 		purchased := false
 		for _, priority := range p.Priorities.BuyPriority {
 			card := MustCard(priority.CardID)
@@ -182,10 +560,39 @@ func (p *Player) PurchasePhase(opponent *Player, kingdom *Kingdom) {
 			if cost < 0 {
 				cost = 0
 			}
-			if pile != nil && pile.Count > 0 && cost <= p.Coins && priority.Condition(p, opponent, kingdom) {
+			if pile != nil && pile.Count > 0 && cost <= p.Coins && card.PotionCost <= p.Potions && priority.Condition(p, opponent, kingdom) {
 				p.Coins -= cost
+				p.Potions -= card.PotionCost
 				p.Buys--
-				_ = p.Gain(kingdom, priority.CardID, 1)
+				_ = p.gainInternal(kingdom, priority.CardID, 1, opponent)
+				if card.DebtCost > 0 {
+					p.Debt += card.DebtCost
+				}
+				p.BoughtThisTurn = append(p.BoughtThisTurn, priority.CardID)
+				// Merchant Guild: one Coffers token per copy in play, per buy.
+				merchantGuilds := 0
+				for _, inPlay := range p.CardsInPlay {
+					if inPlay == "merchant_guild" {
+						merchantGuilds++
+					}
+				}
+				p.Coffers += merchantGuilds
+				if card.OverpayEffect != nil {
+					// Heuristic: overpaying spends ALL coins left
+					// after paying the base cost, capped at
+					// p.OverpayCap when OverpayCap > 0.
+					overpaid := p.Coins
+					if p.OverpayCap > 0 && overpaid > p.OverpayCap {
+						overpaid = p.OverpayCap
+					}
+					p.Coins -= overpaid
+					card.OverpayEffect(p, opponent, kingdom, overpaid)
+				}
+				// OnBuyEffect fires after the buy's gain and overpay.
+				fireOnBuy(kingdom, p, opponent, priority.CardID, priority.CardID)
+				// Wave 3: buy watchers fire after OnBuyEffect (the gain
+				// watcher already fired inside gainInternal above).
+				fireWatchBuy(kingdom, p, opponent, priority.CardID)
 				purchased = true
 				break
 			}
@@ -194,19 +601,125 @@ func (p *Player) PurchasePhase(opponent *Player, kingdom *Kingdom) {
 			break
 		}
 	}
+	// Landscape buys, after the card-buy loop above, once per
+	// PurchasePhase call: (a) Events via EventBuyPriority, then
+	// (b) Projects via ProjectBuyPriority. The debt check at the top of
+	// this function applies to landscapes too: if Debt > 0 after paying
+	// what coins can pay, this function returned before any buying, so
+	// no events or projects are bought either.
+	//
+	// Shared conditions for both: the card must be registered and must
+	// be one of this game's landscapes (kingdom.IsLandscape), the
+	// priority Condition must hold (a nil Condition counts as true),
+	// Buys > 0, and Coins >= the card's raw Cost. Landscape costs are
+	// NEVER reduced by CostReduction (and potion/debt costs do not
+	// apply). Each successful landscape buy spends 1 Buy and its cost
+	// in coins. Events/projects are not cards gained, so they are NOT
+	// appended to BoughtThisTurn or GainedThisTurn and no Merchant
+	// Guild coffers are earned for them. No hookDepth guard is used
+	// for EventEffect/ProjectEffect. (The nil-Priorities guard now sits
+	// at the top of PurchasePhase, next to the debt/no-buy returns, so
+	// every exit runs the end-of-buy step exactly once.)
+	landscapeCondition := func(priority CardCondition) bool {
+		return priority.Condition == nil || priority.Condition(p, opponent, kingdom)
+	}
+	// (a) Events: at most once per event ID per PurchasePhase (tracked
+	// in boughtEvents, a fresh local set per call, so the same event may
+	// be bought again next turn). Re-scan the priorities after each buy,
+	// like the card loop, while buys remain.
+	boughtEvents := map[string]bool{}
+	for p.Buys > 0 {
+		purchased := false
+		for _, priority := range p.Priorities.EventBuyPriority {
+			cardID := priority.CardID
+			if boughtEvents[cardID] || !IsCard(cardID) || !kingdom.IsLandscape(cardID) {
+				continue
+			}
+			card := MustCard(cardID)
+			if p.Coins < card.Cost || !landscapeCondition(priority) {
+				continue
+			}
+			p.Coins -= card.Cost
+			p.Buys--
+			boughtEvents[cardID] = true
+			if card.EventEffect != nil {
+				card.EventEffect(p, opponent, kingdom)
+			}
+			purchased = true
+			break
+		}
+		if !purchased {
+			break
+		}
+	}
+	// (b) Projects: same pattern, but a project is unique per player —
+	// skip IDs already owned (HasProject), so a bought project blocks
+	// repeats both within this phase and in later phases. On a buy the
+	// ID is appended to p.Projects and ProjectEffect fires once; the
+	// project's ongoing part is checked via HasProject by other
+	// effects/hooks, not called per event here.
+	for p.Buys > 0 {
+		purchased := false
+		for _, priority := range p.Priorities.ProjectBuyPriority {
+			cardID := priority.CardID
+			if p.HasProject(cardID) || !IsCard(cardID) || !kingdom.IsLandscape(cardID) {
+				continue
+			}
+			card := MustCard(cardID)
+			if p.Coins < card.Cost || !landscapeCondition(priority) {
+				continue
+			}
+			p.Coins -= card.Cost
+			p.Buys--
+			p.Projects = append(p.Projects, cardID)
+			if card.ProjectEffect != nil {
+				card.ProjectEffect(p, opponent, kingdom)
+			}
+			purchased = true
+			break
+		}
+		if !purchased {
+			break
+		}
+	}
+	// Wave 3: end-of-buy step (owned Projects' EndOfBuyEffects, then
+	// CallReserve("end_of_buy")) — exactly once per PurchasePhase call.
+	p.endOfBuyPhase(opponent, kingdom)
 }
 
 func (p *Player) TrashCardFromHand(kingdom *Kingdom, cardID string, n int) bool {
+	return p.trashCardFromHand(kingdom, cardID, n, nil)
+}
+
+// trashCardFromHand is TrashCardFromHand with an explicit opponent for the
+// OnTrashEffect hook. Standalone TrashCardFromHand passes nil (documented);
+// TrashUpToNCardsInHand passes the real opponent. The hook fires once per
+// copy after the trash succeeds; direct kingdom.AddTrash calls do not fire
+// it. Wave 3: trash watchers fire after OnTrashEffect (this central
+// hand path is the only trash path that fires watchers; there is no
+// central non-hand trash helper, and direct kingdom.AddTrash calls in
+// card files bypass watchers exactly as they bypass OnTrashEffect).
+func (p *Player) trashCardFromHand(kingdom *Kingdom, cardID string, n int, opponent *Player) bool {
 	if p.Hand[cardID] < n || p.Cards[cardID] < n {
 		return false
 	}
 	p.Hand[cardID] -= n
 	p.Cards[cardID] -= n
 	kingdom.AddTrash(cardID, n)
+	fireOnTrash(kingdom, p, opponent, cardID, n)
+	fireWatchTrash(kingdom, p, opponent, cardID)
 	return true
 }
 
 func (p *Player) DiscardCardFromHand(cardID string, n int) bool {
+	return p.discardCardFromHand(cardID, n, nil, nil)
+}
+
+// discardCardFromHand is DiscardCardFromHand with opponent/kingdom context
+// for the OnDiscardEffect hook (fired once per copy after the discard).
+// The public helper has neither parameter, so it passes nil for both;
+// discardDownTo threads the real values through.
+func (p *Player) discardCardFromHand(cardID string, n int, opponent *Player, kingdom *Kingdom) bool {
 	if p.Hand[cardID] < n {
 		return false
 	}
@@ -214,6 +727,7 @@ func (p *Player) DiscardCardFromHand(cardID string, n int) bool {
 	for i := 0; i < n; i++ {
 		p.Discard = append(p.Discard, cardID)
 	}
+	fireOnDiscard(kingdom, p, opponent, cardID, n)
 	return true
 }
 
@@ -223,6 +737,13 @@ func (p *Player) GainToHand(k *Kingdom, cardID string, n int) bool {
 	}
 	p.Cards[cardID] += n
 	p.Hand[cardID] += n
+	for i := 0; i < n; i++ {
+		p.GainedThisTurn = append(p.GainedThisTurn, cardID)
+	}
+	fireOnGain(k, p, nil, cardID, n)
+	// Wave 3: standalone path has no opponent, so only the gainer's own
+	// zones are scanned as watchers (other == owner; see observers.go).
+	fireWatchGain(k, p, nil, cardID)
 	return true
 }
 
@@ -233,7 +754,69 @@ func (p *Player) GainToTopDeck(k *Kingdom, cardID string, n int) bool {
 	p.Cards[cardID] += n
 	for i := 0; i < n; i++ {
 		p.Deck = append([]string{cardID}, p.Deck...)
+		p.GainedThisTurn = append(p.GainedThisTurn, cardID)
 	}
+	fireOnGain(k, p, nil, cardID, n)
+	fireWatchGain(k, p, nil, cardID)
+	return true
+}
+
+// ExileFromHand moves one copy of cardID from Hand to the Exile mat.
+// Ownership (Cards) is unchanged: the card is still owned, just exiled.
+func (p *Player) ExileFromHand(cardID string) bool {
+	if p.Hand[cardID] < 1 {
+		return false
+	}
+	p.Hand[cardID]--
+	p.Exile = append(p.Exile, cardID)
+	return true
+}
+
+// SetAsideFromHand moves one copy of cardID from Hand to the SetAside
+// zone (Gear/Archive/Crypt/Haven-style duration storage). Ownership
+// (Cards) is unchanged: the card is still owned, just set aside until a
+// later effect (usually TakeFromSetAside) returns it. Returns false if
+// the card is not in hand. Unlike Exile, SetAside is dedicated storage
+// for cards expected to come back; nothing in Cleanup touches it.
+func (p *Player) SetAsideFromHand(cardID string) bool {
+	if p.Hand[cardID] < 1 {
+		return false
+	}
+	p.Hand[cardID]--
+	p.SetAside = append(p.SetAside, cardID)
+	return true
+}
+
+// TakeFromSetAside moves one copy of cardID from SetAside back to Hand.
+// Ownership (Cards) is unchanged. Returns false if the card is not set
+// aside.
+func (p *Player) TakeFromSetAside(cardID string) bool {
+	for i, id := range p.SetAside {
+		if id != cardID {
+			continue
+		}
+		p.SetAside = append(p.SetAside[:i], p.SetAside[i+1:]...)
+		if p.Hand == nil {
+			p.Hand = map[string]int{}
+		}
+		p.Hand[cardID]++
+		return true
+	}
+	return false
+}
+
+// GainToExile gains n copies of cardID from the supply directly to Exile.
+func (p *Player) GainToExile(k *Kingdom, cardID string, n int) bool {
+	if !k.RemoveFromSupply(cardID, n) {
+		return false
+	}
+	p.Cards[cardID] += n
+	for i := 0; i < n; i++ {
+		p.Exile = append(p.Exile, cardID)
+		p.GainedThisTurn = append(p.GainedThisTurn, cardID)
+	}
+	fireOnGain(k, p, nil, cardID, n)
+	fireWatchGain(k, p, nil, cardID)
 	return true
 }
 
@@ -261,26 +844,63 @@ func (p *Player) RemoveTopDeck() (string, bool) {
 }
 
 func (p *Player) DiscardHand() {
-	for cardID, n := range p.Hand {
+	// Snapshot and clear the hand first so OnDiscardEffect hooks observe
+	// the post-discard hand. The hook fires once per copy with nil
+	// opponent/kingdom (this helper has no such parameters).
+	hand := p.Hand
+	p.Hand = map[string]int{}
+	for cardID, n := range hand {
 		for i := 0; i < n; i++ {
 			p.Discard = append(p.Discard, cardID)
 		}
+		fireOnDiscard(nil, p, nil, cardID, n)
 	}
-	p.Hand = map[string]int{}
 }
 
-func (p *Player) chooseTrashFromHand(opponent *Player, kingdom *Kingdom) string {
-	for _, priority := range p.Priorities.TrashPriority {
+func (p *Player) chooseTrashFromHand(opponent *Player, kingdom *Kingdom, beneficial bool) string {
+	var ordered []CardCondition
+	if beneficial {
+		ordered = p.Priorities.BeneficialTrashPriority
+		if len(ordered) == 0 {
+			ordered = p.Priorities.TrashPriority
+		}
+	} else {
+		ordered = p.Priorities.MandatoryTrashPriority
+		if len(ordered) == 0 {
+			ordered = p.Priorities.TrashPriority
+		}
+	}
+	for _, priority := range ordered {
 		if p.Hand[priority.CardID] > 0 && priority.Condition(p, opponent, kingdom) {
 			return priority.CardID
 		}
 	}
+	// Fallback (no priority matched): trash the weakest card first —
+	// Curse, then Victory cards, then Copper, then lowest printed cost
+	// (alphabetical tie-break for determinism). Previously this returned
+	// an arbitrary map-iteration card, which could trash Provinces/Golds
+	// and stall games indefinitely (see RunGame turn cap).
+	best := ""
+	bestScore := 1 << 30
 	for cardID, count := range p.Hand {
-		if count > 0 {
-			return cardID
+		if count <= 0 || !IsCard(cardID) {
+			continue
+		}
+		card := MustCard(cardID)
+		score := card.Cost * 10
+		switch {
+		case cardID == "curse":
+			score -= 1000
+		case card.HasType(CardTypeVictory):
+			score -= 100
+		case cardID == "copper":
+			score -= 50
+		}
+		if score < bestScore || (score == bestScore && cardID < best) {
+			best, bestScore = cardID, score
 		}
 	}
-	return ""
+	return best
 }
 
 func (p *Player) chooseBuyUpToCost(opponent *Player, kingdom *Kingdom, maxCost int, treasureOnly bool) string {
@@ -288,6 +908,11 @@ func (p *Player) chooseBuyUpToCost(opponent *Player, kingdom *Kingdom, maxCost i
 		card := MustCard(priority.CardID)
 		pile := kingdom.Supply[priority.CardID]
 		if pile == nil || pile.Count <= 0 || card.Cost > maxCost {
+			continue
+		}
+		// Gaining a card is not buying it: effects that gain up to a cost
+		// never require or pay potion/debt, so skip such cards entirely.
+		if card.PotionCost > 0 || card.DebtCost > 0 {
 			continue
 		}
 		if treasureOnly && !card.HasType(CardTypeTreasure) {
@@ -303,14 +928,10 @@ func (p *Player) chooseBuyUpToCost(opponent *Player, kingdom *Kingdom, maxCost i
 func (p *Player) TrashUpToNCardsInHand(opponent *Player, kingdom *Kingdom, n int) {
 	for n > 0 {
 		trashed := false
-		for _, priority := range p.Priorities.TrashPriority {
-			if p.Hand[priority.CardID] > 0 && priority.Condition(p, opponent, kingdom) {
-				if p.TrashCardFromHand(kingdom, priority.CardID, 1) {
-					n--
-					trashed = true
-					break
-				}
-			}
+		cardID := p.chooseTrashFromHand(opponent, kingdom, true)
+		if cardID != "" && p.trashCardFromHand(kingdom, cardID, 1, opponent) {
+			n--
+			trashed = true
 		}
 		if !trashed {
 			break
@@ -319,6 +940,10 @@ func (p *Player) TrashUpToNCardsInHand(opponent *Player, kingdom *Kingdom, n int
 }
 
 func (p *Player) Turn(opponent *Player, kingdom *Kingdom) {
+	// Record the kingdom association first, so any shuffle during this
+	// turn (NextTurnCards draw, cleanup draw) can pass it to
+	// OnShuffleEffects (see shuffle / fireOnShuffleProjectEffects).
+	p.lastKingdom = kingdom
 	p.TurnNumber++
 	if p.NextTurnCards > 0 {
 		p.Draw(p.NextTurnCards)
@@ -330,10 +955,33 @@ func (p *Player) Turn(opponent *Player, kingdom *Kingdom) {
 	p.NextTurnActions = 0
 	p.NextTurnBuys = 0
 	p.NextTurnCoins = 0
+	// Villagers are spent at the start of the turn (converted to Actions).
+	p.Actions += p.Villagers
+	p.Villagers = 0
+	// Duration cards kept on the Duration mat resolve now: once per
+	// DurationMat entry, over a snapshot (effects may modify the mat,
+	// including removing their own entry). This runs before the Action
+	// phase; a card only appears here if an effect put it on the mat when
+	// it was played.
+	durationSnapshot := append([]string(nil), p.DurationMat...)
+	for _, cardID := range durationSnapshot {
+		if !IsCard(cardID) {
+			continue
+		}
+		if fn := MustCard(cardID).DurationEffect; fn != nil {
+			fn(p, opponent, kingdom)
+		}
+	}
+	// Wave 3: landscape turn-start step — owned Projects' then activated
+	// prophecies' TurnStartEffects — after DurationEffects and before
+	// CallReserve("turn_start")/the Action phase (see landscapes.go).
+	p.fireTurnStartLandscapeEffects(opponent, kingdom)
+	p.CallReserve("turn_start", opponent, kingdom)
 	p.ActionPhase(opponent, kingdom)
 	p.PlayTreasures(opponent, kingdom)
 	p.PurchasePhase(opponent, kingdom)
-	p.Cleanup()
+	p.NightPhase(opponent, kingdom)
+	p.cleanup(opponent, kingdom)
 }
 
 func (p *Player) VP() int {
@@ -345,6 +993,86 @@ func (p *Player) VP() int {
 		}
 	}
 	return total
+}
+
+// HasProject reports whether p owns the project with the given ID
+// (Projects holds each bought project at most once; see PurchasePhase).
+func (p *Player) HasProject(id string) bool {
+	for _, projectID := range p.Projects {
+		if projectID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// LandmarkVP is p's end-game VP from landmarks: the sum of LandmarkScore
+// over the kingdom's landscapes (kingdom.Landscapes). Unregistered IDs
+// in Landscapes are skipped and a nil LandmarkScore contributes 0; only
+// landmark cards are expected to set LandmarkScore. A nil kingdom has
+// no landscapes and scores 0.
+func (p *Player) LandmarkVP(opponent *Player, kingdom *Kingdom) int {
+	if kingdom == nil {
+		return 0
+	}
+	total := 0
+	for _, cardID := range kingdom.Landscapes {
+		if !IsCard(cardID) {
+			continue
+		}
+		if fn := MustCard(cardID).LandmarkScore; fn != nil {
+			total += fn(p, opponent, kingdom)
+		}
+	}
+	return total
+}
+
+// VPWithKingdom is p's total end-game VP including landmarks:
+// VP() + LandmarkVP(opponent, kingdom). It is identical to VP() when
+// the game has no landscapes (RunGame uses this for its final
+// comparison).
+func (p *Player) VPWithKingdom(opponent *Player, kingdom *Kingdom) int {
+	return p.VP() + p.LandmarkVP(opponent, kingdom)
+}
+
+// AdvanceSun adds n sun tokens to p (SunTokens += n), then activates
+// every prophecy landscape in this kingdom that is not already in
+// Kingdom.ActivatedProphecies, has SunCost > 0, and whose SunCost is
+// <= p.SunTokens: the prophecy ID is appended to ActivatedProphecies
+// first (so it can never fire twice for this kingdom, even if its
+// effect calls AdvanceSun again), then its ProphecyEffect fires once
+// with p as owner. SunTokens are not spent or reset by activation;
+// plug-in prophecies encode their own conditions via SunCost
+// thresholds. A nil kingdom just accumulates tokens. Landscapes are
+// visited in kingdom.Landscapes order.
+func (p *Player) AdvanceSun(opponent *Player, kingdom *Kingdom, n int) {
+	p.SunTokens += n
+	if kingdom == nil {
+		return
+	}
+	for _, cardID := range kingdom.Landscapes {
+		if !IsCard(cardID) {
+			continue
+		}
+		activated := false
+		for _, activatedID := range kingdom.ActivatedProphecies {
+			if activatedID == cardID {
+				activated = true
+				break
+			}
+		}
+		if activated {
+			continue
+		}
+		card := MustCard(cardID)
+		if !card.HasType(CardTypeProphecy) || card.SunCost <= 0 || p.SunTokens < card.SunCost {
+			continue
+		}
+		kingdom.ActivatedProphecies = append(kingdom.ActivatedProphecies, cardID)
+		if card.ProphecyEffect != nil {
+			card.ProphecyEffect(p, opponent, kingdom)
+		}
+	}
 }
 
 func (p *Player) TotalCoinInDeck() int {

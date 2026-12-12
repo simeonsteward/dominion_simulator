@@ -31,6 +31,24 @@ func TestFortuneTellerTopdecksVictory(t *testing.T) {
 	}
 }
 
+func TestHornOfPlentyGainsUpToDistinctNamedCount(t *testing.T) {
+	// Wiki: worth $0; gain a card costing up to $1 per differently
+	// *named* card in play, counting Horn itself. Cards in play here:
+	// village x2 + smithy = 2 distinct names, + Horn = limit 3.
+	// (Distinct *types* would be only 2 — Action + Treasure — and would
+	// gain nothing under the test BuyPriority, so this also pins
+	// names-not-types and up-to-not-exactly.)
+	p, o, k := newTestPlayers()
+	p.CardsInPlay = []string{"village", "village", "smithy"}
+	MustCard("horn_of_plenty").PlayTreasureFull(p, o, k, 1)
+	if p.Coins != 0 {
+		t.Fatalf("horn of plenty is worth $0, got %d coins", p.Coins)
+	}
+	if p.Cards["silver"] != 1 {
+		t.Fatalf("expected silver (cost 3, at the limit) gained, cards=%v discard=%v", p.Cards, p.Discard)
+	}
+}
+
 func TestMultiTypeCardsAreCountedForVP(t *testing.T) {
 	p, _, _ := newTestPlayers()
 	p.Cards["harem"] = 1
@@ -41,4 +59,3 @@ func TestMultiTypeCardsAreCountedForVP(t *testing.T) {
 		t.Fatalf("expected multi-type VP total 7, got %d", vp)
 	}
 }
-

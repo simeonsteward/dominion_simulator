@@ -54,6 +54,89 @@ func TestGardensScoring(t *testing.T) {
 	}
 }
 
+func TestMilitiaBlockedByMoatInHand(t *testing.T) {
+	p, o, k := newTestPlayers()
+	o.Hand["moat"] = 1
+	o.Hand["copper"] = 4
+	MustCard("militia").PlayAction(p, o, k)
+	if p.Coins != 2 {
+		t.Fatalf("owner +2 coins unaffected by block, got %d", p.Coins)
+	}
+	if totalInHand(o) != 5 {
+		t.Fatalf("moat in hand should block militia discard, opponent hand=%d", totalInHand(o))
+	}
+	// Control: without a Moat the opponent discards down to 3.
+	p2, o2, k2 := newTestPlayers()
+	o2.Hand["copper"] = 5
+	MustCard("militia").PlayAction(p2, o2, k2)
+	if totalInHand(o2) != 3 {
+		t.Fatalf("unblocked militia should discard opponent to 3, got %d", totalInHand(o2))
+	}
+}
+
+func TestThroneRoomSkipsItselfWithTwoCopiesInHand(t *testing.T) {
+	// Self-target guard: with Throne Room first in ActionPlayPriority
+	// and two copies in hand, Throne Room must target the Smithy (and
+	// play it twice), never recursively target another Throne Room.
+	p, o, k := newTestPlayers()
+	p.Priorities = &PlayerPriorities{
+		Name:               "p",
+		ActionPlayPriority: []CardCondition{{CardID: "throne_room", Condition: always()}, {CardID: "smithy", Condition: always()}},
+	}
+	p.Hand["throne_room"] = 2
+	p.Hand["smithy"] = 1
+	p.Cards["throne_room"] = 2
+	p.Cards["smithy"] = 1
+	p.Deck = obsDeckOf("copper", 10)
+	p.Actions = 1
+	if !p.PlayActionFromHand("throne_room", o, k) {
+		t.Fatal("expected throne room to play")
+	}
+	// Smithy played twice (draws 6), targeted copy in play exactly
+	// once, and the spare Throne Room remains untouched in hand.
+	if p.Hand["smithy"] != 0 || countID(p.CardsInPlay, "smithy") != 1 {
+		t.Fatalf("smithy should be in play exactly once, hand=%v inPlay=%v", p.Hand, p.CardsInPlay)
+	}
+	if p.Hand["copper"] != 6 {
+		t.Fatalf("smithy twice should draw 6 coppers, hand=%v", p.Hand)
+	}
+	if p.Hand["throne_room"] != 1 || countID(p.CardsInPlay, "throne_room") != 1 {
+		t.Fatalf("spare throne room must stay in hand: hand=%v inPlay=%v", p.Hand, p.CardsInPlay)
+	}
+}
+
+func TestChapelTrashesOnlyJunk(t *testing.T) {
+	// Junk-guard (kept as-is): trashes curse/estate/copper, then stops
+	// even though chooseTrashFromHand's fallback now returns the
+	// weakest remaining card (Silver) — Chapel itself refuses it.
+	p, o, k := newTestPlayers()
+	for _, id := range []string{"curse", "estate", "copper", "silver", "gold"} {
+		p.Hand[id] = 1
+		p.Cards[id] = 1
+	}
+	MustCard("chapel").PlayAction(p, o, k)
+	for _, id := range []string{"curse", "estate", "copper"} {
+		if k.Trash[id] != 1 || p.Hand[id] != 0 || p.Cards[id] != 0 {
+			t.Fatalf("%s should be trashed: trash=%d hand=%v cards=%v", id, k.Trash[id], p.Hand, p.Cards)
+		}
+	}
+	if p.Hand["silver"] != 1 || p.Hand["gold"] != 1 || k.Trash["silver"] != 0 || k.Trash["gold"] != 0 {
+		t.Fatalf("silver/gold must survive chapel, hand=%v trash=%v", p.Hand, k.Trash)
+	}
+}
+
+func TestChapelTrashesNothingWithoutJunk(t *testing.T) {
+	p, o, k := newTestPlayers()
+	p.Hand["silver"] = 1
+	p.Hand["gold"] = 1
+	p.Cards["silver"] = 1
+	p.Cards["gold"] = 1
+	MustCard("chapel").PlayAction(p, o, k)
+	if p.Hand["silver"] != 1 || p.Hand["gold"] != 1 || len(k.Trash) != 0 {
+		t.Fatalf("chapel must trash nothing here, hand=%v trash=%v", p.Hand, k.Trash)
+	}
+}
+
 func TestAdventurerFindsTwoTreasures(t *testing.T) {
 	p, o, k := newTestPlayers()
 	p.Deck = []string{"estate", "copper", "chapel", "silver"}
@@ -61,5 +144,61 @@ func TestAdventurerFindsTwoTreasures(t *testing.T) {
 	MustCard("adventurer").PlayAction(p, o, k)
 	if p.Hand["copper"] != 1 || p.Hand["silver"] != 1 {
 		t.Fatalf("expected adventurer to find copper+silver, got hand=%v", p.Hand)
+	}
+}
+
+func TestCellarChoicePolicyDefaultDiscardsVictoryOnly(t *testing.T) {
+	// Default (no AmountPriority): discards exactly the Victory cards
+	// in hand (the old junk-only count) and draws that many.
+	p, o, k := newTestPlayers()
+	p.Hand["cellar"] = 1
+	p.Hand["estate"] = 1
+	p.Hand["duchy"] = 1
+	p.Hand["copper"] = 2
+	p.Hand["silver"] = 1
+	p.Hand["gold"] = 1
+	p.Cards["cellar"], p.Cards["estate"], p.Cards["duchy"] = 1, 1, 1
+	p.Cards["copper"], p.Cards["silver"], p.Cards["gold"] = 2, 1, 1
+	p.Deck = []string{"copper", "copper", "copper"}
+	MustCard("cellar").PlayAction(p, o, k)
+	if p.Actions != 1 {
+		t.Fatalf("cellar: expected +1 Action, got %d", p.Actions)
+	}
+	if p.Hand["estate"] != 0 || p.Hand["duchy"] != 0 {
+		t.Fatalf("default cellar must discard both Victory cards, hand=%v", p.Hand)
+	}
+	if countID(p.Discard, "estate") != 1 || countID(p.Discard, "duchy") != 1 || len(p.Discard) != 2 {
+		t.Fatalf("default cellar must discard exactly estate+duchy, discard=%v", p.Discard)
+	}
+	// 2 kept Coppers + 2 drawn Coppers; Silver/Gold/Cellar untouched.
+	if p.Hand["copper"] != 4 || p.Hand["silver"] != 1 || p.Hand["gold"] != 1 || p.Hand["cellar"] != 1 {
+		t.Fatalf("default cellar must keep non-Victory cards and draw 2, hand=%v", p.Hand)
+	}
+}
+
+func TestCellarChoicePolicyAmountOverrideDiscardsValuable(t *testing.T) {
+	// Override: AmountPriority amount=1 with Gold ranked first in
+	// BeneficialDiscardPriority discards the Gold even though it is
+	// not junk, and keeps the Estate the default would have discarded.
+	p, o, k := newTestPlayers()
+	p.Priorities.BeneficialDiscardPriority = []CardCondition{{CardID: "gold", Condition: always()}}
+	p.Priorities.AmountPriority = []AmountChoice{
+		{CardCondition: CardCondition{CardID: "cellar", Condition: always()}, Amount: 1},
+	}
+	p.Hand["cellar"] = 1
+	p.Hand["gold"] = 1
+	p.Hand["estate"] = 1
+	p.Hand["copper"] = 1
+	p.Cards["cellar"], p.Cards["gold"], p.Cards["estate"], p.Cards["copper"] = 1, 1, 1, 1
+	p.Deck = []string{"copper", "copper"}
+	MustCard("cellar").PlayAction(p, o, k)
+	if p.Hand["gold"] != 0 || countID(p.Discard, "gold") != 1 || len(p.Discard) != 1 {
+		t.Fatalf("cellar override must discard exactly the gold, hand=%v discard=%v", p.Hand, p.Discard)
+	}
+	if p.Hand["estate"] != 1 {
+		t.Fatalf("cellar override must keep the estate, hand=%v", p.Hand)
+	}
+	if p.Hand["copper"] != 2 {
+		t.Fatalf("cellar override must draw 1 for the 1 discard, hand=%v", p.Hand)
 	}
 }

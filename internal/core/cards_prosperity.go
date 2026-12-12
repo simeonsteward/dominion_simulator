@@ -1,10 +1,20 @@
 package core
 
 func registerProsperityCards() {
-	RegisterCard(&Card{ID: "platinum", Name: "Platinum", Cost: 9, Type: CardTypeTreasure, Coin: 5, PlayTreasure: func(owner *Player, quantity int) { owner.Coins += 5 * quantity }})
-	RegisterCard(&Card{ID: "colony", Name: "Colony", Cost: 11, Type: CardTypeVictory, Points: func(*Player) int { return 10 }})
+	RegisterCard(&Card{ID: "platinum", Name: "Platinum", Cost: 9, Types: cardTypes(CardTypeTreasure), Coin: 5, PlayTreasure: func(owner *Player, quantity int) { owner.Coins += 5 * quantity }})
+	RegisterCard(&Card{ID: "colony", Name: "Colony", Cost: 11, Types: cardTypes(CardTypeVictory), Points: func(*Player) int { return 10 }})
 
-	RegisterCard(&Card{ID: "loan", Name: "Loan", Cost: 3, Type: CardTypeTreasure, Coin: 1, PlayTreasure: func(owner *Player, quantity int) {
+	// Loan verified against wiki: "+$1. Reveal cards from your deck until
+	// you reveal a Treasure. Discard it or trash it. Discard the other
+	// cards." The loop below reveals until a Treasure (RemoveTopDeck
+	// reshuffles the discard pile when the deck empties, matching the
+	// engine's usual draw behaviour; already-revealed cards are not in
+	// the discard yet, so they cannot be reshuffled in), discards every
+	// revealed card including the Treasure, and breaks. Heuristic: the
+	// real "discard it or trash it" choice is always resolved as discard
+	// here (a legal choice), so no kingdom is needed and
+	// PlayTreasureFull is not required.
+	RegisterCard(&Card{ID: "loan", Name: "Loan", Cost: 3, Types: cardTypes(CardTypeTreasure), Coin: 1, PlayTreasure: func(owner *Player, quantity int) {
 		owner.Coins += quantity
 		for i := 0; i < quantity; i++ {
 			for {
@@ -20,15 +30,44 @@ func registerProsperityCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "trade_route", Name: "Trade Route", Cost: 3, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	// Trade Route approx (comment only, logic unchanged): real Trade
+	// Route puts a Coin token on its mat for each differently-named
+	// card trashed, and is worth +$1 per token on the mat when played
+	// (the tokens are Coin tokens, NOT VP tokens, ending the game
+	// worth 0 VP). The Wave-3 pile counter (Kingdom.AddPileCounter)
+	// cannot stand in: it is one global supply counter, whereas Trade
+	// Route tokens are per-player (and per distinct trashed name).
+	// The simplified effect below (+$1 when a card is trashed now,
+	// no mat accumulation / future per-token coins) is kept as the
+	// documented approximation.
+	RegisterCard(&Card{ID: "trade_route", Name: "Trade Route", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Buys += 1
-		trash := owner.chooseTrashFromHand(opponent, kingdom)
+		trash := owner.chooseTrashFromHand(opponent, kingdom, true)
 		if trash != "" {
 			_ = owner.TrashCardFromHand(kingdom, trash, 1)
 			owner.Coins += 1
 		}
 	}})
-	RegisterCard(&Card{ID: "watchtower", Name: "Watchtower", Cost: 3, Type: CardTypeAction, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	// Watchtower (real text): "Draw until you have 6 cards in hand.
+	// When you gain a card, you may reveal this from your hand. If you
+	// do, trash that card, or put it on top of your deck."
+	// Reaction part (Wave 3): WatchGainEffect fires for watchers in
+	// Hand (and the other scanned zones) on any central Gain* path.
+	// Wave-5: the topdeck-vs-trash choice is
+	// ChooseMode("watchtower", default "topdeck") queried on the
+	// watcher (owner, the deciding player), with modes "topdeck" and
+	// "trash". The default preserves the previous always-topdeck
+	// behaviour. Both branches act only if the just-gained copy is in
+	// the gainer's Discard (the most recent copy): "topdeck" moves it
+	// to the top of the deck; "trash" removes it from Discard, drops
+	// Cards ownership by one and adds it to the trash. If the card was
+	// gained to hand/topdeck/exile instead, it is not in Discard and
+	// is left alone. The guard owner == other scopes it to the
+	// gainer's own gains (real text: "when YOU gain"); an opponent's
+	// gain never moves a stale copy from the watcher's discard.
+	// There is no OnGainEffect: that self-hook fired only when
+	// Watchtower itself was gained, not on gains while it sat in hand.
+	RegisterCard(&Card{ID: "watchtower", Name: "Watchtower", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeReaction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		for totalInHand(owner) < 6 {
 			before := totalInHand(owner)
 			owner.Draw(1)
@@ -36,30 +75,56 @@ func registerProsperityCards() {
 				break
 			}
 		}
+	}, WatchGainEffect: func(owner, other *Player, kingdom *Kingdom, gainedID string) {
+		if owner == nil || other == nil || owner != other {
+			return
+		}
+		idx := -1
+		for i := len(owner.Discard) - 1; i >= 0; i-- {
+			if owner.Discard[i] == gainedID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return
+		}
+		if owner.ChooseMode("watchtower", other, kingdom, "topdeck") == "trash" {
+			owner.Discard = append(owner.Discard[:idx], owner.Discard[idx+1:]...)
+			if owner.Cards != nil {
+				owner.Cards[gainedID]--
+			}
+			if kingdom != nil {
+				kingdom.AddTrash(gainedID, 1)
+			}
+			return
+		}
+		owner.Discard = append(owner.Discard[:idx], owner.Discard[idx+1:]...)
+		owner.Deck = append([]string{gainedID}, owner.Deck...)
 	}})
-	RegisterCard(&Card{ID: "bishop", Name: "Bishop", Cost: 4, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "bishop", Name: "Bishop", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 1
 		owner.VPTokens += 1
-		trash := owner.chooseTrashFromHand(opponent, kingdom)
+		trash := owner.chooseTrashFromHand(opponent, kingdom, true)
 		if trash != "" && owner.TrashCardFromHand(kingdom, trash, 1) {
 			owner.VPTokens += MustCard(trash).Cost / 2
 		}
 	}})
-	RegisterCard(&Card{ID: "monument", Name: "Monument", Cost: 4, Type: CardTypeAction, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "monument", Name: "Monument", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 		owner.VPTokens += 1
 	}})
-	RegisterCard(&Card{ID: "quarry", Name: "Quarry", Cost: 4, Type: CardTypeTreasure, Coin: 1, PlayTreasure: func(owner *Player, quantity int) {
+	RegisterCard(&Card{ID: "quarry", Name: "Quarry", Cost: 4, Types: cardTypes(CardTypeTreasure), Coin: 1, PlayTreasure: func(owner *Player, quantity int) {
 		owner.Coins += quantity
 		owner.CostReduction += 2 * quantity
 	}})
-	RegisterCard(&Card{ID: "talisman", Name: "Talisman", Cost: 4, Type: CardTypeTreasure, Coin: 1, PlayTreasure: func(owner *Player, quantity int) { owner.Coins += quantity }})
-	RegisterCard(&Card{ID: "workers_village", Name: "Worker's Village", Cost: 4, Type: CardTypeAction, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "talisman", Name: "Talisman", Cost: 4, Types: cardTypes(CardTypeTreasure), Coin: 1, PlayTreasure: func(owner *Player, quantity int) { owner.Coins += quantity }})
+	RegisterCard(&Card{ID: "workers_village", Name: "Worker's Village", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 2
 		owner.Buys += 1
 	}})
-	RegisterCard(&Card{ID: "city", Name: "City", Cost: 5, Type: CardTypeAction, PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "city", Name: "City", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 2
 		empties := 0
@@ -76,11 +141,11 @@ func registerProsperityCards() {
 			owner.Coins += 1
 		}
 	}})
-	RegisterCard(&Card{ID: "contraband", Name: "Contraband", Cost: 5, Type: CardTypeTreasure, Coin: 3, PlayTreasure: func(owner *Player, quantity int) {
+	RegisterCard(&Card{ID: "contraband", Name: "Contraband", Cost: 5, Types: cardTypes(CardTypeTreasure), Coin: 3, PlayTreasure: func(owner *Player, quantity int) {
 		owner.Coins += 3 * quantity
 		owner.Buys += quantity
 	}})
-	RegisterCard(&Card{ID: "counting_house", Name: "Counting House", Cost: 5, Type: CardTypeAction, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "counting_house", Name: "Counting House", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		newDiscard := make([]string, 0, len(owner.Discard))
 		coppers := 0
 		for _, cardID := range owner.Discard {
@@ -93,7 +158,7 @@ func registerProsperityCards() {
 		owner.Discard = newDiscard
 		owner.Hand["copper"] += coppers
 	}})
-	RegisterCard(&Card{ID: "mint", Name: "Mint", Cost: 5, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "mint", Name: "Mint", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		for _, priority := range owner.Priorities.TreasurePlayPriority {
 			id := priority.CardID
 			if owner.Hand[id] > 0 && MustCard(id).HasType(CardTypeTreasure) {
@@ -102,8 +167,11 @@ func registerProsperityCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "mountebank", Name: "Mountebank", Cost: 5, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "mountebank", Name: "Mountebank", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
+		if AttackBlocked(opponent) {
+			return
+		}
 		if opponent.Hand["curse"] > 0 {
 			_ = opponent.DiscardCardFromHand("curse", 1)
 		} else {
@@ -111,8 +179,11 @@ func registerProsperityCards() {
 			_ = opponent.Gain(kingdom, "copper", 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "rabble", Name: "Rabble", Cost: 5, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "rabble", Name: "Rabble", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, _ *Kingdom) {
 		owner.Draw(3)
+		if AttackBlocked(opponent) {
+			return
+		}
 		revealed := revealTopNCards(opponent, 3)
 		kept := make([]string, 0, 3)
 		for _, id := range revealed {
@@ -127,27 +198,37 @@ func registerProsperityCards() {
 			opponent.Deck = append([]string{kept[i]}, opponent.Deck...)
 		}
 	}})
-	RegisterCard(&Card{ID: "vault", Name: "Vault", Cost: 5, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "vault", Name: "Vault", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(2)
-		for {
-			id := chooseDiscardCard(owner, opponent, kingdom)
+		// Wave-5 choice policy: discard any number of cards, +$1 per
+		// card discarded. The amount is queried after the draw with
+		// max = current hand size; the default is the old heuristic
+		// loop count (discard down to 3 cards in hand, i.e.
+		// max(0, handSize-3)), so with no AmountPriority entry the
+		// loop below discards exactly as many cards as before. Picks
+		// still come from chooseDiscardCard (beneficial=true).
+		handSize := totalInHand(owner)
+		defaultAmount := handSize - 3
+		if defaultAmount < 0 {
+			defaultAmount = 0
+		}
+		amount := owner.ChooseAmount("vault", opponent, kingdom, handSize, defaultAmount)
+		for i := 0; i < amount; i++ {
+			id := chooseDiscardCard(owner, opponent, kingdom, true)
 			if id == "" || !owner.DiscardCardFromHand(id, 1) {
 				break
 			}
 			owner.Coins += 1
-			if totalInHand(owner) <= 3 {
-				break
-			}
 		}
 		if totalInHand(opponent) >= 2 {
-			id1 := chooseDiscardCard(opponent, owner, kingdom)
-			id2 := chooseDiscardCard(opponent, owner, kingdom)
+			id1 := chooseDiscardCard(opponent, owner, kingdom, false)
+			id2 := chooseDiscardCard(opponent, owner, kingdom, false)
 			if id1 != "" && id2 != "" && opponent.DiscardCardFromHand(id1, 1) && opponent.DiscardCardFromHand(id2, 1) {
 				opponent.Draw(1)
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "venture", Name: "Venture", Cost: 5, Type: CardTypeTreasure, Coin: 1, PlayTreasure: func(owner *Player, quantity int) {
+	RegisterCard(&Card{ID: "venture", Name: "Venture", Cost: 5, Types: cardTypes(CardTypeTreasure), Coin: 1, PlayTreasure: func(owner *Player, quantity int) {
 		for i := 0; i < quantity; i++ {
 			owner.Coins += 1
 			revealed := []string{}
@@ -166,24 +247,27 @@ func registerProsperityCards() {
 			owner.Discard = append(owner.Discard, revealed...)
 		}
 	}})
-	RegisterCard(&Card{ID: "goons", Name: "Goons", Cost: 6, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "goons", Name: "Goons", Cost: 6, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Buys += 1
 		owner.Coins += 2
+		if AttackBlocked(opponent) {
+			return
+		}
 		for totalInHand(opponent) > 3 {
-			id := chooseDiscardCard(opponent, owner, kingdom)
+			id := chooseDiscardCard(opponent, owner, kingdom, false)
 			if id == "" || !opponent.DiscardCardFromHand(id, 1) {
 				break
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "grand_market", Name: "Grand Market", Cost: 6, Type: CardTypeAction, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "grand_market", Name: "Grand Market", Cost: 6, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Buys += 1
 		owner.Coins += 2
 	}})
-	RegisterCard(&Card{ID: "hoard", Name: "Hoard", Cost: 6, Type: CardTypeTreasure, Coin: 2, PlayTreasure: func(owner *Player, quantity int) { owner.Coins += 2 * quantity }})
-	RegisterCard(&Card{ID: "bank", Name: "Bank", Cost: 7, Type: CardTypeTreasure, Coin: 0, PlayTreasure: func(owner *Player, quantity int) {
+	RegisterCard(&Card{ID: "hoard", Name: "Hoard", Cost: 6, Types: cardTypes(CardTypeTreasure), Coin: 2, PlayTreasure: func(owner *Player, quantity int) { owner.Coins += 2 * quantity }})
+	RegisterCard(&Card{ID: "bank", Name: "Bank", Cost: 7, Types: cardTypes(CardTypeTreasure), Coin: 0, PlayTreasure: func(owner *Player, quantity int) {
 		treasures := 0
 		for _, id := range owner.CardsInPlay {
 			if MustCard(id).HasType(CardTypeTreasure) {
@@ -192,8 +276,8 @@ func registerProsperityCards() {
 		}
 		owner.Coins += treasures * quantity
 	}})
-	RegisterCard(&Card{ID: "expand", Name: "Expand", Cost: 7, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
-		trash := owner.chooseTrashFromHand(opponent, kingdom)
+	RegisterCard(&Card{ID: "expand", Name: "Expand", Cost: 7, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+		trash := owner.chooseTrashFromHand(opponent, kingdom, true)
 		if trash == "" {
 			return
 		}
@@ -205,7 +289,7 @@ func registerProsperityCards() {
 			_ = owner.Gain(kingdom, gain, 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "forge", Name: "Forge", Cost: 7, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "forge", Name: "Forge", Cost: 7, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		totalCost := 0
 		for _, id := range []string{"curse", "estate", "copper"} {
 			if owner.Hand[id] > 0 && owner.TrashCardFromHand(kingdom, id, 1) {
@@ -216,10 +300,13 @@ func registerProsperityCards() {
 			_ = owner.Gain(kingdom, gain, 1)
 		}
 	}})
-	RegisterCard(&Card{ID: "kings_court", Name: "King's Court", Cost: 7, Type: CardTypeAction, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
+	RegisterCard(&Card{ID: "kings_court", Name: "King's Court", Cost: 7, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		for _, priority := range owner.Priorities.ActionPlayPriority {
 			id := priority.CardID
-			if owner.Hand[id] > 0 && MustCard(id).HasType(CardTypeAction) {
+			// Self-target guard (Wave-3 plug-in): never target another
+			// King's Court copy (triple self-replay would run away
+			// exponentially with 2+ copies in hand).
+			if id != "kings_court" && owner.Hand[id] > 0 && MustCard(id).HasType(CardTypeAction) {
 				owner.Hand[id]--
 				owner.CardsInPlay = append(owner.CardsInPlay, id)
 				for i := 0; i < 3; i++ {
@@ -231,10 +318,9 @@ func registerProsperityCards() {
 			}
 		}
 	}})
-	RegisterCard(&Card{ID: "peddler", Name: "Peddler", Cost: 8, Type: CardTypeAction, PlayAction: func(owner, _ *Player, _ *Kingdom) {
+	RegisterCard(&Card{ID: "peddler", Name: "Peddler", Cost: 8, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Coins += 1
 	}})
 }
-

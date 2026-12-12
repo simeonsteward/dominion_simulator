@@ -1,0 +1,16 @@
+[
+  { "card": "bat", "condition": "True" },
+  { "card": "changeling", "condition": "True" },
+  { "card": "cobbler", "condition": "True" },
+  { "card": "crypt", "condition": "True" },
+  { "card": "den_of_sin", "condition": "True" },
+  { "card": "devils_workshop", "condition": "True" },
+  { "card": "exorcist", "condition": "True" },
+  { "card": "ghost", "condition": "True" },
+  { "card": "ghost_town", "condition": "True" },
+  { "card": "guardian", "condition": "True" },
+  { "card": "monastery", "condition": "True" },
+  { "card": "night_watchman", "condition": "True" },
+  { "card": "raider", "condition": "True" },
+  { "card": "vampire", "condition": "True" }
+]

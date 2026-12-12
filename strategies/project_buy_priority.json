@@ -1,0 +1,22 @@
+[
+  { "card": "academy", "condition": "True" },
+  { "card": "barracks", "condition": "True" },
+  { "card": "canal", "condition": "True" },
+  { "card": "capitalism", "condition": "True" },
+  { "card": "cathedral", "condition": "True" },
+  { "card": "citadel", "condition": "True" },
+  { "card": "city_gate", "condition": "True" },
+  { "card": "crop_rotation", "condition": "True" },
+  { "card": "exploration", "condition": "True" },
+  { "card": "fair", "condition": "True" },
+  { "card": "fleet", "condition": "True" },
+  { "card": "guildhall", "condition": "True" },
+  { "card": "innovation", "condition": "True" },
+  { "card": "pageant", "condition": "True" },
+  { "card": "piazza", "condition": "True" },
+  { "card": "road_network", "condition": "True" },
+  { "card": "sewers", "condition": "True" },
+  { "card": "silos", "condition": "True" },
+  { "card": "sinister_plot", "condition": "True" },
+  { "card": "star_chart", "condition": "True" }
+]
