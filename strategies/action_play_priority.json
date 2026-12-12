@@ -1,445 +1,1718 @@
 [
-  { "card": "village", "condition": "True" },
-  { "card": "festival", "condition": "True" },
-  { "card": "fishing_village", "condition": "True" },
-  { "card": "bazaar", "condition": "True" },
-  { "card": "workers_village", "condition": "True" },
-  { "card": "city", "condition": "True" },
-  { "card": "shanty_town", "condition": "True" },
-  { "card": "mining_village", "condition": "True" },
-  { "card": "hamlet", "condition": "True" },
-  { "card": "merchant", "condition": "True" },
-  { "card": "harbinger", "condition": "True" },
-  { "card": "poacher", "condition": "True" },
-  { "card": "laboratory", "condition": "True" },
-  { "card": "market", "condition": "True" },
-  { "card": "lighthouse", "condition": "True" },
-  { "card": "pearl_diver", "condition": "True" },
-  { "card": "lookout", "condition": "True" },
-  { "card": "warehouse", "condition": "True" },
-  { "card": "caravan", "condition": "True" },
-  { "card": "bridge", "condition": "True" },
-  { "card": "diplomat", "condition": "True" },
-  { "card": "conspirator", "condition": "True" },
-  { "card": "pawn", "condition": "True" },
-  { "card": "wishing_well", "condition": "True" },
-  { "card": "sentry", "condition": "True" },
-  { "card": "upgrade", "condition": "True" },
-  { "card": "patrol", "condition": "True" },
-  { "card": "hunting_party", "condition": "True" },
-  { "card": "council_room", "condition": "True" },
-  { "card": "smithy", "condition": "True" },
-  { "card": "moat", "condition": "True" },
-  { "card": "steward", "condition": "True" },
-  { "card": "masquerade", "condition": "True" },
-  { "card": "bandit", "condition": "True" },
-  { "card": "spy", "condition": "True" },
-  { "card": "thief", "condition": "True" },
-  { "card": "witch", "condition": "True" },
-  { "card": "artisan", "condition": "True" },
-  { "card": "library", "condition": "True" },
-  { "card": "adventurer", "condition": "True" },
-  { "card": "vassal", "condition": "True" },
-  { "card": "workshop", "condition": "True" },
-  { "card": "bureaucrat", "condition": "True" },
-  { "card": "moneylender", "condition": "True" },
-  { "card": "remodel", "condition": "True" },
-  { "card": "feast", "condition": "True" },
-  { "card": "throne_room", "condition": "True" },
-  { "card": "mine", "condition": "True" },
-  { "card": "chancellor", "condition": "True" },
-  { "card": "woodcutter", "condition": "True" },
-  { "card": "lurker", "condition": "True" },
-  { "card": "baron", "condition": "True" },
-  { "card": "ironworks", "condition": "True" },
-  { "card": "mill", "condition": "True" },
-  { "card": "secret_passage", "condition": "True" },
-  { "card": "courtier", "condition": "True" },
-  { "card": "minion", "condition": "True" },
-  { "card": "replace", "condition": "True" },
-  { "card": "torturer", "condition": "True" },
-  { "card": "trading_post", "condition": "True" },
-  { "card": "nobles", "condition": "True" },
-  { "card": "ambassador", "condition": "True" },
-  { "card": "smugglers", "condition": "True" },
-  { "card": "cutpurse", "condition": "True" },
-  { "card": "salvager", "condition": "True" },
-  { "card": "sea_hag", "condition": "True" },
-  { "card": "treasure_map", "condition": "True" },
-  { "card": "explorer", "condition": "True" },
-  { "card": "merchant_ship", "condition": "True" },
-  { "card": "tactician", "condition": "True" },
-  { "card": "wharf", "condition": "True" },
-  { "card": "island", "condition": "True" },
-  { "card": "haven", "condition": "True" },
-  { "card": "navigator", "condition": "True" },
-  { "card": "pirate_ship", "condition": "True" },
-  { "card": "ghost_ship", "condition": "True" },
-  { "card": "trade_route", "condition": "True" },
-  { "card": "watchtower", "condition": "True" },
-  { "card": "bishop", "condition": "True" },
-  { "card": "monument", "condition": "True" },
-  { "card": "counting_house", "condition": "True" },
-  { "card": "mint", "condition": "True" },
-  { "card": "mountebank", "condition": "True" },
-  { "card": "rabble", "condition": "True" },
-  { "card": "vault", "condition": "True" },
-  { "card": "goons", "condition": "True" },
-  { "card": "grand_market", "condition": "True" },
-  { "card": "expand", "condition": "True" },
-  { "card": "forge", "condition": "True" },
-  { "card": "kings_court", "condition": "True" },
-  { "card": "peddler", "condition": "True" },
-  { "card": "fortune_teller", "condition": "True" },
-  { "card": "menagerie", "condition": "True" },
-  { "card": "farming_village", "condition": "True" },
-  { "card": "horse_traders", "condition": "True" },
-  { "card": "remake", "condition": "True" },
-  { "card": "tournament", "condition": "True" },
-  { "card": "young_witch", "condition": "True" },
-  { "card": "harvest", "condition": "True" },
-  { "card": "jester", "condition": "True" },
-  { "card": "crossroads", "condition": "True" },
-  { "card": "duchess", "condition": "True" },
-  { "card": "develop", "condition": "True" },
-  { "card": "oasis", "condition": "True" },
-  { "card": "oracle", "condition": "True" },
-  { "card": "scheme", "condition": "True" },
-  { "card": "jack_of_all_trades", "condition": "True" },
-  { "card": "noble_brigand", "condition": "True" },
-  { "card": "nomad_camp", "condition": "True" },
-  { "card": "spice_merchant", "condition": "True" },
-  { "card": "trader", "condition": "True" },
-  { "card": "cartographer", "condition": "True" },
-  { "card": "embassy", "condition": "True" },
-  { "card": "haggler", "condition": "True" },
-  { "card": "highway", "condition": "True" },
-  { "card": "inn", "condition": "True" },
-  { "card": "mandarin", "condition": "True" },
-  { "card": "margrave", "condition": "True" },
-  { "card": "stables", "condition": "True" },
-  { "card": "border_village", "condition": "True" },
-  { "card": "chapel", "condition": "True" },
-  { "card": "abandoned_mine", "condition": "True" },
-  { "card": "acolyte", "condition": "True" },
-  { "card": "acting_troupe", "condition": "True" },
-  { "card": "advisor", "condition": "True" },
-  { "card": "alchemist", "condition": "True" },
-  { "card": "alley", "condition": "True" },
-  { "card": "altar", "condition": "True" },
-  { "card": "amulet", "condition": "True" },
-  { "card": "animal_fair", "condition": "True" },
-  { "card": "apothecary", "condition": "True" },
-  { "card": "apprentice", "condition": "True" },
-  { "card": "archer", "condition": "True" },
-  { "card": "archive", "condition": "True" },
-  { "card": "aristocrat", "condition": "True" },
-  { "card": "armory", "condition": "True" },
-  { "card": "artificer", "condition": "True" },
-  { "card": "artist", "condition": "True" },
-  { "card": "baker", "condition": "True" },
-  { "card": "band_of_misfits", "condition": "True" },
-  { "card": "bandit_camp", "condition": "True" },
-  { "card": "barbarian", "condition": "True" },
-  { "card": "bard", "condition": "True" },
-  { "card": "barge", "condition": "True" },
-  { "card": "bat", "condition": "True" },
-  { "card": "battle_plan", "condition": "True" },
-  { "card": "beggar", "condition": "True" },
-  { "card": "black_cat", "condition": "True" },
-  { "card": "blacksmith", "condition": "True" },
-  { "card": "blessed_village", "condition": "True" },
-  { "card": "border_guard", "condition": "True" },
-  { "card": "bounty_hunter", "condition": "True" },
-  { "card": "bridge_troll", "condition": "True" },
-  { "card": "broker", "condition": "True" },
-  { "card": "bustling_village", "condition": "True" },
-  { "card": "butcher", "condition": "True" },
-  { "card": "cabin_boy", "condition": "True" },
-  { "card": "camel_train", "condition": "True" },
-  { "card": "candlestick_maker", "condition": "True" },
-  { "card": "capital_city", "condition": "True" },
-  { "card": "caravan_guard", "condition": "True" },
-  { "card": "cardinal", "condition": "True" },
-  { "card": "cargo_ship", "condition": "True" },
-  { "card": "carpenter", "condition": "True" },
-  { "card": "catacombs", "condition": "True" },
-  { "card": "catapult", "condition": "True" },
-  { "card": "cavalry", "condition": "True" },
-  { "card": "cellar", "condition": "True" },
-  { "card": "champion", "condition": "True" },
-  { "card": "change", "condition": "True" },
-  { "card": "changeling", "condition": "True" },
-  { "card": "chariot_race", "condition": "True" },
-  { "card": "city_quarter", "condition": "True" },
-  { "card": "cobbler", "condition": "True" },
-  { "card": "conclave", "condition": "True" },
-  { "card": "conjurer", "condition": "True" },
-  { "card": "count", "condition": "True" },
-  { "card": "courier", "condition": "True" },
-  { "card": "courtyard", "condition": "True" },
-  { "card": "coven", "condition": "True" },
-  { "card": "craftsman", "condition": "True" },
-  { "card": "crew", "condition": "True" },
-  { "card": "crown", "condition": "True" },
-  { "card": "crypt", "condition": "True" },
-  { "card": "cultist", "condition": "True" },
-  { "card": "cursed_village", "condition": "True" },
-  { "card": "cutthroat", "condition": "True" },
-  { "card": "daimyo", "condition": "True" },
-  { "card": "dame_anna", "condition": "True" },
-  { "card": "dame_josephine", "condition": "True" },
-  { "card": "dame_molly", "condition": "True" },
-  { "card": "dame_natalie", "condition": "True" },
-  { "card": "dame_sylvia", "condition": "True" },
-  { "card": "death_cart", "condition": "True" },
-  { "card": "den_of_sin", "condition": "True" },
-  { "card": "destrier", "condition": "True" },
-  { "card": "devils_workshop", "condition": "True" },
-  { "card": "disciple", "condition": "True" },
-  { "card": "displace", "condition": "True" },
-  { "card": "distant_lands", "condition": "True" },
-  { "card": "distant_shore", "condition": "True" },
-  { "card": "doctor", "condition": "True" },
-  { "card": "druid", "condition": "True" },
-  { "card": "dungeon", "condition": "True" },
-  { "card": "duplicate", "condition": "True" },
-  { "card": "elder", "condition": "True" },
-  { "card": "emissary", "condition": "True" },
-  { "card": "emporium", "condition": "True" },
-  { "card": "encampment", "condition": "True" },
-  { "card": "enchantress", "condition": "True" },
-  { "card": "engineer", "condition": "True" },
-  { "card": "enlarge", "condition": "True" },
-  { "card": "exorcist", "condition": "True" },
-  { "card": "experiment", "condition": "True" },
-  { "card": "faithful_hound", "condition": "True" },
-  { "card": "falconer", "condition": "True" },
-  { "card": "familiar", "condition": "True" },
-  { "card": "farmers_market", "condition": "True" },
-  { "card": "first_mate", "condition": "True" },
-  { "card": "fisherman", "condition": "True" },
-  { "card": "fishmonger", "condition": "True" },
-  { "card": "flag_bearer", "condition": "True" },
-  { "card": "flagship", "condition": "True" },
-  { "card": "fool", "condition": "True" },
-  { "card": "forager", "condition": "True" },
-  { "card": "fortress", "condition": "True" },
-  { "card": "fortune_hunter", "condition": "True" },
-  { "card": "forum", "condition": "True" },
-  { "card": "frigate", "condition": "True" },
-  { "card": "fugitive", "condition": "True" },
-  { "card": "galleria", "condition": "True" },
-  { "card": "garrison", "condition": "True" },
-  { "card": "gatekeeper", "condition": "True" },
-  { "card": "gear", "condition": "True" },
-  { "card": "ghost", "condition": "True" },
-  { "card": "ghost_town", "condition": "True" },
-  { "card": "giant", "condition": "True" },
-  { "card": "gladiator", "condition": "True" },
-  { "card": "goatherd", "condition": "True" },
-  { "card": "gold_mine", "condition": "True" },
-  { "card": "golem", "condition": "True" },
-  { "card": "graverobber", "condition": "True" },
-  { "card": "groom", "condition": "True" },
-  { "card": "grotto", "condition": "True" },
-  { "card": "groundskeeper", "condition": "True" },
-  { "card": "guardian", "condition": "True" },
-  { "card": "guide", "condition": "True" },
-  { "card": "guildmaster", "condition": "True" },
-  { "card": "harbor_village", "condition": "True" },
-  { "card": "haunted_woods", "condition": "True" },
-  { "card": "herald", "condition": "True" },
-  { "card": "herb_gatherer", "condition": "True" },
-  { "card": "herbalist", "condition": "True" },
-  { "card": "hermit", "condition": "True" },
-  { "card": "hero", "condition": "True" },
-  { "card": "hideout", "condition": "True" },
-  { "card": "highwayman", "condition": "True" },
-  { "card": "hill_fort", "condition": "True" },
-  { "card": "hireling", "condition": "True" },
-  { "card": "horse", "condition": "True" },
-  { "card": "hostelry", "condition": "True" },
-  { "card": "hunter", "condition": "True" },
-  { "card": "hunting_grounds", "condition": "True" },
-  { "card": "hunting_lodge", "condition": "True" },
-  { "card": "imp", "condition": "True" },
-  { "card": "imperial_envoy", "condition": "True" },
-  { "card": "importer", "condition": "True" },
-  { "card": "improve", "condition": "True" },
-  { "card": "innkeeper", "condition": "True" },
-  { "card": "inventor", "condition": "True" },
-  { "card": "ironmonger", "condition": "True" },
-  { "card": "journeyman", "condition": "True" },
-  { "card": "junk_dealer", "condition": "True" },
-  { "card": "kiln", "condition": "True" },
-  { "card": "kitsune", "condition": "True" },
-  { "card": "lackeys", "condition": "True" },
-  { "card": "landing_party", "condition": "True" },
-  { "card": "legionary", "condition": "True" },
-  { "card": "leprechaun", "condition": "True" },
-  { "card": "lich", "condition": "True" },
-  { "card": "litter", "condition": "True" },
-  { "card": "livery", "condition": "True" },
-  { "card": "longship", "condition": "True" },
-  { "card": "lost_city", "condition": "True" },
-  { "card": "madman", "condition": "True" },
-  { "card": "magpie", "condition": "True" },
-  { "card": "mapmaker", "condition": "True" },
-  { "card": "marauder", "condition": "True" },
-  { "card": "market_square", "condition": "True" },
-  { "card": "maroon", "condition": "True" },
-  { "card": "marquis", "condition": "True" },
-  { "card": "mastermind", "condition": "True" },
-  { "card": "mercenary", "condition": "True" },
-  { "card": "merchant_camp", "condition": "True" },
-  { "card": "merchant_guild", "condition": "True" },
-  { "card": "messenger", "condition": "True" },
-  { "card": "militia", "condition": "True" },
-  { "card": "miller", "condition": "True" },
-  { "card": "mining_road", "condition": "True" },
-  { "card": "miser", "condition": "True" },
-  { "card": "modify", "condition": "True" },
-  { "card": "monastery", "condition": "True" },
-  { "card": "mountain_shrine", "condition": "True" },
-  { "card": "mountain_village", "condition": "True" },
-  { "card": "mystic", "condition": "True" },
-  { "card": "necromancer", "condition": "True" },
-  { "card": "necropolis", "condition": "True" },
-  { "card": "night_watchman", "condition": "True" },
-  { "card": "ninja", "condition": "True" },
-  { "card": "old_map", "condition": "True" },
-  { "card": "old_witch", "condition": "True" },
-  { "card": "opulent_castle", "condition": "True" },
-  { "card": "overlord", "condition": "True" },
-  { "card": "paddock", "condition": "True" },
-  { "card": "page", "condition": "True" },
-  { "card": "patrician", "condition": "True" },
-  { "card": "patron", "condition": "True" },
-  { "card": "peasant", "condition": "True" },
-  { "card": "pilgrim", "condition": "True" },
-  { "card": "pillage", "condition": "True" },
-  { "card": "pixie", "condition": "True" },
-  { "card": "plaza", "condition": "True" },
-  { "card": "poet", "condition": "True" },
-  { "card": "pooka", "condition": "True" },
-  { "card": "poor_house", "condition": "True" },
-  { "card": "port", "condition": "True" },
-  { "card": "possession", "condition": "True" },
-  { "card": "priest", "condition": "True" },
-  { "card": "procession", "condition": "True" },
-  { "card": "quartermaster", "condition": "True" },
-  { "card": "raider", "condition": "True" },
-  { "card": "ranger", "condition": "True" },
-  { "card": "ratcatcher", "condition": "True" },
-  { "card": "rats", "condition": "True" },
-  { "card": "raze", "condition": "True" },
-  { "card": "rebuild", "condition": "True" },
-  { "card": "recruiter", "condition": "True" },
-  { "card": "research", "condition": "True" },
-  { "card": "rice_broker", "condition": "True" },
-  { "card": "river_shrine", "condition": "True" },
-  { "card": "riverboat", "condition": "True" },
-  { "card": "rogue", "condition": "True" },
-  { "card": "ronin", "condition": "True" },
-  { "card": "root_cellar", "condition": "True" },
-  { "card": "royal_blacksmith", "condition": "True" },
-  { "card": "royal_carriage", "condition": "True" },
-  { "card": "royal_galley", "condition": "True" },
-  { "card": "ruined_library", "condition": "True" },
-  { "card": "ruined_market", "condition": "True" },
-  { "card": "ruined_village", "condition": "True" },
-  { "card": "rustic_village", "condition": "True" },
-  { "card": "sacred_grove", "condition": "True" },
-  { "card": "sacrifice", "condition": "True" },
-  { "card": "sage", "condition": "True" },
-  { "card": "samurai", "condition": "True" },
-  { "card": "sanctuary", "condition": "True" },
-  { "card": "scavenger", "condition": "True" },
-  { "card": "scholar", "condition": "True" },
-  { "card": "scrap", "condition": "True" },
-  { "card": "scrying_pool", "condition": "True" },
-  { "card": "sculptor", "condition": "True" },
-  { "card": "search", "condition": "True" },
-  { "card": "secluded_shrine", "condition": "True" },
-  { "card": "secret_cave", "condition": "True" },
-  { "card": "seer", "condition": "True" },
-  { "card": "sentinel", "condition": "True" },
-  { "card": "settlers", "condition": "True" },
-  { "card": "shaman", "condition": "True" },
-  { "card": "sheepdog", "condition": "True" },
-  { "card": "shepherd", "condition": "True" },
-  { "card": "sibyl", "condition": "True" },
-  { "card": "silk_merchant", "condition": "True" },
-  { "card": "sir_bailey", "condition": "True" },
-  { "card": "sir_destry", "condition": "True" },
-  { "card": "sir_martin", "condition": "True" },
-  { "card": "sir_michael", "condition": "True" },
-  { "card": "sir_vander", "condition": "True" },
-  { "card": "siren", "condition": "True" },
-  { "card": "skirmisher", "condition": "True" },
-  { "card": "skulk", "condition": "True" },
-  { "card": "sleigh", "condition": "True" },
-  { "card": "small_castle", "condition": "True" },
-  { "card": "snake_witch", "condition": "True" },
-  { "card": "snowy_village", "condition": "True" },
-  { "card": "soldier", "condition": "True" },
-  { "card": "soothsayer", "condition": "True" },
-  { "card": "sorcerer", "condition": "True" },
-  { "card": "sorceress", "condition": "True" },
-  { "card": "specialist", "condition": "True" },
-  { "card": "spell_scroll", "condition": "True" },
-  { "card": "squire", "condition": "True" },
-  { "card": "stonemason", "condition": "True" },
-  { "card": "storeroom", "condition": "True" },
-  { "card": "storyteller", "condition": "True" },
-  { "card": "stowaway", "condition": "True" },
-  { "card": "stronghold", "condition": "True" },
-  { "card": "student", "condition": "True" },
-  { "card": "survivors", "condition": "True" },
-  { "card": "swamp_hag", "condition": "True" },
-  { "card": "swamp_shacks", "condition": "True" },
-  { "card": "swap", "condition": "True" },
-  { "card": "swashbuckler", "condition": "True" },
-  { "card": "swindler", "condition": "True" },
-  { "card": "sycophant", "condition": "True" },
-  { "card": "tanuki", "condition": "True" },
-  { "card": "taskmaster", "condition": "True" },
-  { "card": "taxman", "condition": "True" },
-  { "card": "tea_house", "condition": "True" },
-  { "card": "teacher", "condition": "True" },
-  { "card": "temple", "condition": "True" },
-  { "card": "tent", "condition": "True" },
-  { "card": "tormentor", "condition": "True" },
-  { "card": "town", "condition": "True" },
-  { "card": "town_crier", "condition": "True" },
-  { "card": "tracker", "condition": "True" },
-  { "card": "tragic_hero", "condition": "True" },
-  { "card": "transmogrify", "condition": "True" },
-  { "card": "transmute", "condition": "True" },
-  { "card": "treasure_hunter", "condition": "True" },
-  { "card": "treasurer", "condition": "True" },
-  { "card": "trickster", "condition": "True" },
-  { "card": "underling", "condition": "True" },
-  { "card": "university", "condition": "True" },
-  { "card": "urchin", "condition": "True" },
-  { "card": "vagrant", "condition": "True" },
-  { "card": "vampire", "condition": "True" },
-  { "card": "villa", "condition": "True" },
-  { "card": "village_green", "condition": "True" },
-  { "card": "villain", "condition": "True" },
-  { "card": "voyage", "condition": "True" },
-  { "card": "wandering_minstrel", "condition": "True" },
-  { "card": "warlord", "condition": "True" },
-  { "card": "warrior", "condition": "True" },
-  { "card": "wayfarer", "condition": "True" },
-  { "card": "wealthy_village", "condition": "True" },
-  { "card": "werewolf", "condition": "True" },
-  { "card": "wild_hunt", "condition": "True" },
-  { "card": "will_o_wisp", "condition": "True" },
-  { "card": "wine_merchant", "condition": "True" },
-  { "card": "wish", "condition": "True" },
-  { "card": "zombie_apprentice", "condition": "True" },
-  { "card": "zombie_mason", "condition": "True" },
-  { "card": "zombie_spy", "condition": "True" }
+  {
+    "card": "groundskeeper",
+    "condition": "True"
+  },
+  {
+    "card": "village",
+    "condition": "True"
+  },
+  {
+    "card": "festival",
+    "condition": "True"
+  },
+  {
+    "card": "fishing_village",
+    "condition": "True"
+  },
+  {
+    "card": "bazaar",
+    "condition": "True"
+  },
+  {
+    "card": "workers_village",
+    "condition": "True"
+  },
+  {
+    "card": "city",
+    "condition": "True"
+  },
+  {
+    "card": "shanty_town",
+    "condition": "True"
+  },
+  {
+    "card": "mining_village",
+    "condition": "True"
+  },
+  {
+    "card": "nobles",
+    "condition": "True"
+  },
+  {
+    "card": "farming_village",
+    "condition": "True"
+  },
+  {
+    "card": "crossroads",
+    "condition": "True"
+  },
+  {
+    "card": "inn",
+    "condition": "True"
+  },
+  {
+    "card": "border_village",
+    "condition": "True"
+  },
+  {
+    "card": "acting_troupe",
+    "condition": "True"
+  },
+  {
+    "card": "aristocrat",
+    "condition": "True"
+  },
+  {
+    "card": "bandit_camp",
+    "condition": "True"
+  },
+  {
+    "card": "blacksmith",
+    "condition": "True"
+  },
+  {
+    "card": "blessed_village",
+    "condition": "True"
+  },
+  {
+    "card": "bustling_village",
+    "condition": "True"
+  },
+  {
+    "card": "candlestick_maker",
+    "condition": "True"
+  },
+  {
+    "card": "capital_city",
+    "condition": "True"
+  },
+  {
+    "card": "champion",
+    "condition": "True"
+  },
+  {
+    "card": "cursed_village",
+    "condition": "True"
+  },
+  {
+    "card": "encampment",
+    "condition": "True"
+  },
+  {
+    "card": "fortress",
+    "condition": "True"
+  },
+  {
+    "card": "gold_mine",
+    "condition": "True"
+  },
+  {
+    "card": "harbor_village",
+    "condition": "True"
+  },
+  {
+    "card": "hideout",
+    "condition": "True"
+  },
+  {
+    "card": "hostelry",
+    "condition": "True"
+  },
+  {
+    "card": "hunting_lodge",
+    "condition": "True"
+  },
+  {
+    "card": "landing_party",
+    "condition": "True"
+  },
+  {
+    "card": "lich",
+    "condition": "True"
+  },
+  {
+    "card": "litter",
+    "condition": "True"
+  },
+  {
+    "card": "longship",
+    "condition": "True"
+  },
+  {
+    "card": "lost_city",
+    "condition": "True"
+  },
+  {
+    "card": "madman",
+    "condition": "True"
+  },
+  {
+    "card": "merchant_camp",
+    "condition": "True"
+  },
+  {
+    "card": "mountain_village",
+    "condition": "True"
+  },
+  {
+    "card": "necropolis",
+    "condition": "True"
+  },
+  {
+    "card": "patron",
+    "condition": "True"
+  },
+  {
+    "card": "plaza",
+    "condition": "True"
+  },
+  {
+    "card": "poet",
+    "condition": "True"
+  },
+  {
+    "card": "port",
+    "condition": "True"
+  },
+  {
+    "card": "root_cellar",
+    "condition": "True"
+  },
+  {
+    "card": "ruined_village",
+    "condition": "True"
+  },
+  {
+    "card": "rustic_village",
+    "condition": "True"
+  },
+  {
+    "card": "snowy_village",
+    "condition": "True"
+  },
+  {
+    "card": "squire",
+    "condition": "True"
+  },
+  {
+    "card": "swamp_shacks",
+    "condition": "True"
+  },
+  {
+    "card": "tea_house",
+    "condition": "True"
+  },
+  {
+    "card": "town",
+    "condition": "True"
+  },
+  {
+    "card": "university",
+    "condition": "True"
+  },
+  {
+    "card": "villa",
+    "condition": "True"
+  },
+  {
+    "card": "village_green",
+    "condition": "True"
+  },
+  {
+    "card": "wandering_minstrel",
+    "condition": "True"
+  },
+  {
+    "card": "wealthy_village",
+    "condition": "True"
+  },
+  {
+    "card": "hamlet",
+    "condition": "True"
+  },
+  {
+    "card": "merchant",
+    "condition": "True"
+  },
+  {
+    "card": "harbinger",
+    "condition": "True"
+  },
+  {
+    "card": "poacher",
+    "condition": "True"
+  },
+  {
+    "card": "laboratory",
+    "condition": "True"
+  },
+  {
+    "card": "market",
+    "condition": "True"
+  },
+  {
+    "card": "lighthouse",
+    "condition": "True"
+  },
+  {
+    "card": "pearl_diver",
+    "condition": "True"
+  },
+  {
+    "card": "lookout",
+    "condition": "True"
+  },
+  {
+    "card": "warehouse",
+    "condition": "True"
+  },
+  {
+    "card": "caravan",
+    "condition": "True"
+  },
+  {
+    "card": "diplomat",
+    "condition": "True"
+  },
+  {
+    "card": "pawn",
+    "condition": "True"
+  },
+  {
+    "card": "wishing_well",
+    "condition": "True"
+  },
+  {
+    "card": "sentry",
+    "condition": "True"
+  },
+  {
+    "card": "hunting_party",
+    "condition": "True"
+  },
+  {
+    "card": "mill",
+    "condition": "True"
+  },
+  {
+    "card": "secret_passage",
+    "condition": "True"
+  },
+  {
+    "card": "haven",
+    "condition": "True"
+  },
+  {
+    "card": "grand_market",
+    "condition": "True"
+  },
+  {
+    "card": "peddler",
+    "condition": "True"
+  },
+  {
+    "card": "menagerie",
+    "condition": "True"
+  },
+  {
+    "card": "oasis",
+    "condition": "True"
+  },
+  {
+    "card": "scheme",
+    "condition": "True"
+  },
+  {
+    "card": "spice_merchant",
+    "condition": "True"
+  },
+  {
+    "card": "cartographer",
+    "condition": "True"
+  },
+  {
+    "card": "highway",
+    "condition": "True"
+  },
+  {
+    "card": "stables",
+    "condition": "True"
+  },
+  {
+    "card": "advisor",
+    "condition": "True"
+  },
+  {
+    "card": "alchemist",
+    "condition": "True"
+  },
+  {
+    "card": "alley",
+    "condition": "True"
+  },
+  {
+    "card": "apothecary",
+    "condition": "True"
+  },
+  {
+    "card": "archive",
+    "condition": "True"
+  },
+  {
+    "card": "artificer",
+    "condition": "True"
+  },
+  {
+    "card": "baker",
+    "condition": "True"
+  },
+  {
+    "card": "battle_plan",
+    "condition": "True"
+  },
+  {
+    "card": "border_guard",
+    "condition": "True"
+  },
+  {
+    "card": "bounty_hunter",
+    "condition": "True"
+  },
+  {
+    "card": "cabin_boy",
+    "condition": "True"
+  },
+  {
+    "card": "caravan_guard",
+    "condition": "True"
+  },
+  {
+    "card": "cellar",
+    "condition": "True"
+  },
+  {
+    "card": "chariot_race",
+    "condition": "True"
+  },
+  {
+    "card": "destrier",
+    "condition": "True"
+  },
+  {
+    "card": "distant_shore",
+    "condition": "True"
+  },
+  {
+    "card": "doctor",
+    "condition": "True"
+  },
+  {
+    "card": "dungeon",
+    "condition": "True"
+  },
+  {
+    "card": "emporium",
+    "condition": "True"
+  },
+  {
+    "card": "experiment",
+    "condition": "True"
+  },
+  {
+    "card": "fisherman",
+    "condition": "True"
+  },
+  {
+    "card": "forum",
+    "condition": "True"
+  },
+  {
+    "card": "fugitive",
+    "condition": "True"
+  },
+  {
+    "card": "goatherd",
+    "condition": "True"
+  },
+  {
+    "card": "grotto",
+    "condition": "True"
+  },
+  {
+    "card": "guide",
+    "condition": "True"
+  },
+  {
+    "card": "herald",
+    "condition": "True"
+  },
+  {
+    "card": "herbalist",
+    "condition": "True"
+  },
+  {
+    "card": "horse",
+    "condition": "True"
+  },
+  {
+    "card": "hunter",
+    "condition": "True"
+  },
+  {
+    "card": "innkeeper",
+    "condition": "True"
+  },
+  {
+    "card": "ironmonger",
+    "condition": "True"
+  },
+  {
+    "card": "junk_dealer",
+    "condition": "True"
+  },
+  {
+    "card": "magpie",
+    "condition": "True"
+  },
+  {
+    "card": "mapmaker",
+    "condition": "True"
+  },
+  {
+    "card": "market_square",
+    "condition": "True"
+  },
+  {
+    "card": "miller",
+    "condition": "True"
+  },
+  {
+    "card": "mining_road",
+    "condition": "True"
+  },
+  {
+    "card": "mystic",
+    "condition": "True"
+  },
+  {
+    "card": "old_map",
+    "condition": "True"
+  },
+  {
+    "card": "page",
+    "condition": "True"
+  },
+  {
+    "card": "patrician",
+    "condition": "True"
+  },
+  {
+    "card": "pixie",
+    "condition": "True"
+  },
+  {
+    "card": "ratcatcher",
+    "condition": "True"
+  },
+  {
+    "card": "riverboat",
+    "condition": "True"
+  },
+  {
+    "card": "sage",
+    "condition": "True"
+  },
+  {
+    "card": "sanctuary",
+    "condition": "True"
+  },
+  {
+    "card": "secret_cave",
+    "condition": "True"
+  },
+  {
+    "card": "seer",
+    "condition": "True"
+  },
+  {
+    "card": "sentinel",
+    "condition": "True"
+  },
+  {
+    "card": "settlers",
+    "condition": "True"
+  },
+  {
+    "card": "shaman",
+    "condition": "True"
+  },
+  {
+    "card": "shepherd",
+    "condition": "True"
+  },
+  {
+    "card": "sibyl",
+    "condition": "True"
+  },
+  {
+    "card": "storeroom",
+    "condition": "True"
+  },
+  {
+    "card": "swap",
+    "condition": "True"
+  },
+  {
+    "card": "sycophant",
+    "condition": "True"
+  },
+  {
+    "card": "taskmaster",
+    "condition": "True"
+  },
+  {
+    "card": "town_crier",
+    "condition": "True"
+  },
+  {
+    "card": "treasure_hunter",
+    "condition": "True"
+  },
+  {
+    "card": "underling",
+    "condition": "True"
+  },
+  {
+    "card": "vagrant",
+    "condition": "True"
+  },
+  {
+    "card": "voyage",
+    "condition": "True"
+  },
+  {
+    "card": "will_o_wisp",
+    "condition": "True"
+  },
+  {
+    "card": "wish",
+    "condition": "True"
+  },
+  {
+    "card": "zombie_spy",
+    "condition": "True"
+  },
+  {
+    "card": "city_quarter",
+    "condition": "True"
+  },
+  {
+    "card": "throne_room",
+    "condition": "True"
+  },
+  {
+    "card": "kings_court",
+    "condition": "True"
+  },
+  {
+    "card": "patrol",
+    "condition": "True"
+  },
+  {
+    "card": "council_room",
+    "condition": "True"
+  },
+  {
+    "card": "smithy",
+    "condition": "True"
+  },
+  {
+    "card": "moat",
+    "condition": "True"
+  },
+  {
+    "card": "library",
+    "condition": "True"
+  },
+  {
+    "card": "adventurer",
+    "condition": "True"
+  },
+  {
+    "card": "minion",
+    "condition": "True"
+  },
+  {
+    "card": "wharf",
+    "condition": "True"
+  },
+  {
+    "card": "watchtower",
+    "condition": "True"
+  },
+  {
+    "card": "oracle",
+    "condition": "True"
+  },
+  {
+    "card": "jack_of_all_trades",
+    "condition": "True"
+  },
+  {
+    "card": "embassy",
+    "condition": "True"
+  },
+  {
+    "card": "margrave",
+    "condition": "True"
+  },
+  {
+    "card": "barge",
+    "condition": "True"
+  },
+  {
+    "card": "catacombs",
+    "condition": "True"
+  },
+  {
+    "card": "courtyard",
+    "condition": "True"
+  },
+  {
+    "card": "crew",
+    "condition": "True"
+  },
+  {
+    "card": "emissary",
+    "condition": "True"
+  },
+  {
+    "card": "faithful_hound",
+    "condition": "True"
+  },
+  {
+    "card": "gear",
+    "condition": "True"
+  },
+  {
+    "card": "hireling",
+    "condition": "True"
+  },
+  {
+    "card": "hunting_grounds",
+    "condition": "True"
+  },
+  {
+    "card": "imp",
+    "condition": "True"
+  },
+  {
+    "card": "imperial_envoy",
+    "condition": "True"
+  },
+  {
+    "card": "journeyman",
+    "condition": "True"
+  },
+  {
+    "card": "lackeys",
+    "condition": "True"
+  },
+  {
+    "card": "marquis",
+    "condition": "True"
+  },
+  {
+    "card": "pilgrim",
+    "condition": "True"
+  },
+  {
+    "card": "ranger",
+    "condition": "True"
+  },
+  {
+    "card": "recruiter",
+    "condition": "True"
+  },
+  {
+    "card": "ronin",
+    "condition": "True"
+  },
+  {
+    "card": "royal_blacksmith",
+    "condition": "True"
+  },
+  {
+    "card": "ruined_library",
+    "condition": "True"
+  },
+  {
+    "card": "scholar",
+    "condition": "True"
+  },
+  {
+    "card": "sheepdog",
+    "condition": "True"
+  },
+  {
+    "card": "silk_merchant",
+    "condition": "True"
+  },
+  {
+    "card": "stowaway",
+    "condition": "True"
+  },
+  {
+    "card": "swashbuckler",
+    "condition": "True"
+  },
+  {
+    "card": "tragic_hero",
+    "condition": "True"
+  },
+  {
+    "card": "wayfarer",
+    "condition": "True"
+  },
+  {
+    "card": "wild_hunt",
+    "condition": "True"
+  },
+  {
+    "card": "band_of_misfits",
+    "condition": "True"
+  },
+  {
+    "card": "disciple",
+    "condition": "True"
+  },
+  {
+    "card": "elder",
+    "condition": "True"
+  },
+  {
+    "card": "first_mate",
+    "condition": "True"
+  },
+  {
+    "card": "necromancer",
+    "condition": "True"
+  },
+  {
+    "card": "overlord",
+    "condition": "True"
+  },
+  {
+    "card": "royal_carriage",
+    "condition": "True"
+  },
+  {
+    "card": "royal_galley",
+    "condition": "True"
+  },
+  {
+    "card": "specialist",
+    "condition": "True"
+  },
+  {
+    "card": "daimyo",
+    "condition": "True"
+  },
+  {
+    "card": "kiln",
+    "condition": "True"
+  },
+  {
+    "card": "crown",
+    "condition": "True"
+  },
+  {
+    "card": "camel_train",
+    "condition": "True"
+  },
+  {
+    "card": "cavalry",
+    "condition": "True"
+  },
+  {
+    "card": "galleria",
+    "condition": "True"
+  },
+  {
+    "card": "livery",
+    "condition": "True"
+  },
+  {
+    "card": "paddock",
+    "condition": "True"
+  },
+  {
+    "card": "sleigh",
+    "condition": "True"
+  },
+  {
+    "card": "bridge",
+    "condition": "True"
+  },
+  {
+    "card": "bandit",
+    "condition": "True"
+  },
+  {
+    "card": "spy",
+    "condition": "True"
+  },
+  {
+    "card": "thief",
+    "condition": "True"
+  },
+  {
+    "card": "witch",
+    "condition": "True"
+  },
+  {
+    "card": "artisan",
+    "condition": "True"
+  },
+  {
+    "card": "vassal",
+    "condition": "True"
+  },
+  {
+    "card": "workshop",
+    "condition": "True"
+  },
+  {
+    "card": "bureaucrat",
+    "condition": "True"
+  },
+  {
+    "card": "feast",
+    "condition": "True"
+  },
+  {
+    "card": "woodcutter",
+    "condition": "True"
+  },
+  {
+    "card": "baron",
+    "condition": "True"
+  },
+  {
+    "card": "ironworks",
+    "condition": "True"
+  },
+  {
+    "card": "courtier",
+    "condition": "True"
+  },
+  {
+    "card": "torturer",
+    "condition": "True"
+  },
+  {
+    "card": "ambassador",
+    "condition": "True"
+  },
+  {
+    "card": "smugglers",
+    "condition": "True"
+  },
+  {
+    "card": "cutpurse",
+    "condition": "True"
+  },
+  {
+    "card": "sea_hag",
+    "condition": "True"
+  },
+  {
+    "card": "explorer",
+    "condition": "True"
+  },
+  {
+    "card": "merchant_ship",
+    "condition": "True"
+  },
+  {
+    "card": "navigator",
+    "condition": "True"
+  },
+  {
+    "card": "pirate_ship",
+    "condition": "True"
+  },
+  {
+    "card": "ghost_ship",
+    "condition": "True"
+  },
+  {
+    "card": "monument",
+    "condition": "True"
+  },
+  {
+    "card": "counting_house",
+    "condition": "True"
+  },
+  {
+    "card": "mint",
+    "condition": "True"
+  },
+  {
+    "card": "mountebank",
+    "condition": "True"
+  },
+  {
+    "card": "rabble",
+    "condition": "True"
+  },
+  {
+    "card": "vault",
+    "condition": "True"
+  },
+  {
+    "card": "goons",
+    "condition": "True"
+  },
+  {
+    "card": "fortune_teller",
+    "condition": "True"
+  },
+  {
+    "card": "horse_traders",
+    "condition": "True"
+  },
+  {
+    "card": "tournament",
+    "condition": "True"
+  },
+  {
+    "card": "young_witch",
+    "condition": "True"
+  },
+  {
+    "card": "harvest",
+    "condition": "True"
+  },
+  {
+    "card": "jester",
+    "condition": "True"
+  },
+  {
+    "card": "duchess",
+    "condition": "True"
+  },
+  {
+    "card": "noble_brigand",
+    "condition": "True"
+  },
+  {
+    "card": "nomad_camp",
+    "condition": "True"
+  },
+  {
+    "card": "haggler",
+    "condition": "True"
+  },
+  {
+    "card": "mandarin",
+    "condition": "True"
+  },
+  {
+    "card": "abandoned_mine",
+    "condition": "True"
+  },
+  {
+    "card": "amulet",
+    "condition": "True"
+  },
+  {
+    "card": "animal_fair",
+    "condition": "True"
+  },
+  {
+    "card": "archer",
+    "condition": "True"
+  },
+  {
+    "card": "armory",
+    "condition": "True"
+  },
+  {
+    "card": "barbarian",
+    "condition": "True"
+  },
+  {
+    "card": "bard",
+    "condition": "True"
+  },
+  {
+    "card": "beggar",
+    "condition": "True"
+  },
+  {
+    "card": "black_cat",
+    "condition": "True"
+  },
+  {
+    "card": "bridge_troll",
+    "condition": "True"
+  },
+  {
+    "card": "cardinal",
+    "condition": "True"
+  },
+  {
+    "card": "cargo_ship",
+    "condition": "True"
+  },
+  {
+    "card": "catapult",
+    "condition": "True"
+  },
+  {
+    "card": "conclave",
+    "condition": "True"
+  },
+  {
+    "card": "conjurer",
+    "condition": "True"
+  },
+  {
+    "card": "count",
+    "condition": "True"
+  },
+  {
+    "card": "courier",
+    "condition": "True"
+  },
+  {
+    "card": "coven",
+    "condition": "True"
+  },
+  {
+    "card": "craftsman",
+    "condition": "True"
+  },
+  {
+    "card": "cultist",
+    "condition": "True"
+  },
+  {
+    "card": "cutthroat",
+    "condition": "True"
+  },
+  {
+    "card": "dame_anna",
+    "condition": "True"
+  },
+  {
+    "card": "dame_josephine",
+    "condition": "True"
+  },
+  {
+    "card": "dame_molly",
+    "condition": "True"
+  },
+  {
+    "card": "dame_natalie",
+    "condition": "True"
+  },
+  {
+    "card": "dame_sylvia",
+    "condition": "True"
+  },
+  {
+    "card": "death_cart",
+    "condition": "True"
+  },
+  {
+    "card": "druid",
+    "condition": "True"
+  },
+  {
+    "card": "enchantress",
+    "condition": "True"
+  },
+  {
+    "card": "engineer",
+    "condition": "True"
+  },
+  {
+    "card": "enlarge",
+    "condition": "True"
+  },
+  {
+    "card": "falconer",
+    "condition": "True"
+  },
+  {
+    "card": "familiar",
+    "condition": "True"
+  },
+  {
+    "card": "samurai",
+    "condition": "True"
+  },
+  {
+    "card": "farmers_market",
+    "condition": "True"
+  },
+  {
+    "card": "fishmonger",
+    "condition": "True"
+  },
+  {
+    "card": "flag_bearer",
+    "condition": "True"
+  },
+  {
+    "card": "flagship",
+    "condition": "True"
+  },
+  {
+    "card": "fool",
+    "condition": "True"
+  },
+  {
+    "card": "fortune_hunter",
+    "condition": "True"
+  },
+  {
+    "card": "frigate",
+    "condition": "True"
+  },
+  {
+    "card": "garrison",
+    "condition": "True"
+  },
+  {
+    "card": "gatekeeper",
+    "condition": "True"
+  },
+  {
+    "card": "giant",
+    "condition": "True"
+  },
+  {
+    "card": "gladiator",
+    "condition": "True"
+  },
+  {
+    "card": "golem",
+    "condition": "True"
+  },
+  {
+    "card": "groom",
+    "condition": "True"
+  },
+  {
+    "card": "guildmaster",
+    "condition": "True"
+  },
+  {
+    "card": "haunted_woods",
+    "condition": "True"
+  },
+  {
+    "card": "herb_gatherer",
+    "condition": "True"
+  },
+  {
+    "card": "hero",
+    "condition": "True"
+  },
+  {
+    "card": "highwayman",
+    "condition": "True"
+  },
+  {
+    "card": "hill_fort",
+    "condition": "True"
+  },
+  {
+    "card": "importer",
+    "condition": "True"
+  },
+  {
+    "card": "improve",
+    "condition": "True"
+  },
+  {
+    "card": "inventor",
+    "condition": "True"
+  },
+  {
+    "card": "kitsune",
+    "condition": "True"
+  },
+  {
+    "card": "legionary",
+    "condition": "True"
+  },
+  {
+    "card": "leprechaun",
+    "condition": "True"
+  },
+  {
+    "card": "marauder",
+    "condition": "True"
+  },
+  {
+    "card": "merchant_guild",
+    "condition": "True"
+  },
+  {
+    "card": "messenger",
+    "condition": "True"
+  },
+  {
+    "card": "militia",
+    "condition": "True"
+  },
+  {
+    "card": "miser",
+    "condition": "True"
+  },
+  {
+    "card": "mountain_shrine",
+    "condition": "True"
+  },
+  {
+    "card": "ninja",
+    "condition": "True"
+  },
+  {
+    "card": "old_witch",
+    "condition": "True"
+  },
+  {
+    "card": "opulent_castle",
+    "condition": "True"
+  },
+  {
+    "card": "peasant",
+    "condition": "True"
+  },
+  {
+    "card": "pillage",
+    "condition": "True"
+  },
+  {
+    "card": "poor_house",
+    "condition": "True"
+  },
+  {
+    "card": "quartermaster",
+    "condition": "True"
+  },
+  {
+    "card": "rogue",
+    "condition": "True"
+  },
+  {
+    "card": "ruined_market",
+    "condition": "True"
+  },
+  {
+    "card": "sacred_grove",
+    "condition": "True"
+  },
+  {
+    "card": "scavenger",
+    "condition": "True"
+  },
+  {
+    "card": "scrying_pool",
+    "condition": "True"
+  },
+  {
+    "card": "sculptor",
+    "condition": "True"
+  },
+  {
+    "card": "search",
+    "condition": "True"
+  },
+  {
+    "card": "secluded_shrine",
+    "condition": "True"
+  },
+  {
+    "card": "sir_bailey",
+    "condition": "True"
+  },
+  {
+    "card": "sir_destry",
+    "condition": "True"
+  },
+  {
+    "card": "sir_martin",
+    "condition": "True"
+  },
+  {
+    "card": "sir_michael",
+    "condition": "True"
+  },
+  {
+    "card": "sir_vander",
+    "condition": "True"
+  },
+  {
+    "card": "siren",
+    "condition": "True"
+  },
+  {
+    "card": "skirmisher",
+    "condition": "True"
+  },
+  {
+    "card": "skulk",
+    "condition": "True"
+  },
+  {
+    "card": "snake_witch",
+    "condition": "True"
+  },
+  {
+    "card": "soldier",
+    "condition": "True"
+  },
+  {
+    "card": "soothsayer",
+    "condition": "True"
+  },
+  {
+    "card": "sorcerer",
+    "condition": "True"
+  },
+  {
+    "card": "sorceress",
+    "condition": "True"
+  },
+  {
+    "card": "spell_scroll",
+    "condition": "True"
+  },
+  {
+    "card": "storyteller",
+    "condition": "True"
+  },
+  {
+    "card": "stronghold",
+    "condition": "True"
+  },
+  {
+    "card": "survivors",
+    "condition": "True"
+  },
+  {
+    "card": "swamp_hag",
+    "condition": "True"
+  },
+  {
+    "card": "swindler",
+    "condition": "True"
+  },
+  {
+    "card": "tent",
+    "condition": "True"
+  },
+  {
+    "card": "tormentor",
+    "condition": "True"
+  },
+  {
+    "card": "tracker",
+    "condition": "True"
+  },
+  {
+    "card": "treasurer",
+    "condition": "True"
+  },
+  {
+    "card": "trickster",
+    "condition": "True"
+  },
+  {
+    "card": "urchin",
+    "condition": "True"
+  },
+  {
+    "card": "villain",
+    "condition": "True"
+  },
+  {
+    "card": "warlord",
+    "condition": "True"
+  },
+  {
+    "card": "warrior",
+    "condition": "True"
+  },
+  {
+    "card": "werewolf",
+    "condition": "True"
+  },
+  {
+    "card": "wine_merchant",
+    "condition": "True"
+  },
+  {
+    "card": "conspirator",
+    "condition": "True"
+  },
+  {
+    "card": "chapel",
+    "condition": "True"
+  },
+  {
+    "card": "upgrade",
+    "condition": "True"
+  },
+  {
+    "card": "steward",
+    "condition": "True"
+  },
+  {
+    "card": "masquerade",
+    "condition": "True"
+  },
+  {
+    "card": "moneylender",
+    "condition": "True"
+  },
+  {
+    "card": "remodel",
+    "condition": "True"
+  },
+  {
+    "card": "mine",
+    "condition": "True"
+  },
+  {
+    "card": "replace",
+    "condition": "True"
+  },
+  {
+    "card": "trading_post",
+    "condition": "True"
+  },
+  {
+    "card": "salvager",
+    "condition": "True"
+  },
+  {
+    "card": "island",
+    "condition": "True"
+  },
+  {
+    "card": "trade_route",
+    "condition": "True"
+  },
+  {
+    "card": "bishop",
+    "condition": "True"
+  },
+  {
+    "card": "expand",
+    "condition": "True"
+  },
+  {
+    "card": "forge",
+    "condition": "True"
+  },
+  {
+    "card": "remake",
+    "condition": "True"
+  },
+  {
+    "card": "develop",
+    "condition": "True"
+  },
+  {
+    "card": "trader",
+    "condition": "True"
+  },
+  {
+    "card": "acolyte",
+    "condition": "True"
+  },
+  {
+    "card": "altar",
+    "condition": "True"
+  },
+  {
+    "card": "apprentice",
+    "condition": "True"
+  },
+  {
+    "card": "broker",
+    "condition": "True"
+  },
+  {
+    "card": "butcher",
+    "condition": "True"
+  },
+  {
+    "card": "carpenter",
+    "condition": "True"
+  },
+  {
+    "card": "change",
+    "condition": "True"
+  },
+  {
+    "card": "displace",
+    "condition": "True"
+  },
+  {
+    "card": "distant_lands",
+    "condition": "True"
+  },
+  {
+    "card": "duplicate",
+    "condition": "True"
+  },
+  {
+    "card": "forager",
+    "condition": "True"
+  },
+  {
+    "card": "graverobber",
+    "condition": "True"
+  },
+  {
+    "card": "hermit",
+    "condition": "True"
+  },
+  {
+    "card": "maroon",
+    "condition": "True"
+  },
+  {
+    "card": "mercenary",
+    "condition": "True"
+  },
+  {
+    "card": "modify",
+    "condition": "True"
+  },
+  {
+    "card": "pooka",
+    "condition": "True"
+  },
+  {
+    "card": "possession",
+    "condition": "True"
+  },
+  {
+    "card": "priest",
+    "condition": "True"
+  },
+  {
+    "card": "procession",
+    "condition": "True"
+  },
+  {
+    "card": "rats",
+    "condition": "True"
+  },
+  {
+    "card": "raze",
+    "condition": "True"
+  },
+  {
+    "card": "rebuild",
+    "condition": "True"
+  },
+  {
+    "card": "research",
+    "condition": "True"
+  },
+  {
+    "card": "rice_broker",
+    "condition": "True"
+  },
+  {
+    "card": "river_shrine",
+    "condition": "True"
+  },
+  {
+    "card": "sacrifice",
+    "condition": "True"
+  },
+  {
+    "card": "scrap",
+    "condition": "True"
+  },
+  {
+    "card": "small_castle",
+    "condition": "True"
+  },
+  {
+    "card": "stonemason",
+    "condition": "True"
+  },
+  {
+    "card": "student",
+    "condition": "True"
+  },
+  {
+    "card": "tanuki",
+    "condition": "True"
+  },
+  {
+    "card": "taxman",
+    "condition": "True"
+  },
+  {
+    "card": "teacher",
+    "condition": "True"
+  },
+  {
+    "card": "temple",
+    "condition": "True"
+  },
+  {
+    "card": "transmogrify",
+    "condition": "True"
+  },
+  {
+    "card": "transmute",
+    "condition": "True"
+  },
+  {
+    "card": "zombie_apprentice",
+    "condition": "True"
+  },
+  {
+    "card": "zombie_mason",
+    "condition": "True"
+  },
+  {
+    "card": "tactician",
+    "condition": "True"
+  },
+  {
+    "card": "treasure_map",
+    "condition": "True"
+  },
+  {
+    "card": "chancellor",
+    "condition": "True"
+  },
+  {
+    "card": "lurker",
+    "condition": "True"
+  },
+  {
+    "card": "mastermind",
+    "condition": "True"
+  },
+  {
+    "card": "artist",
+    "condition": "True"
+  }
 ]

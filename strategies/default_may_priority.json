@@ -1,0 +1,218 @@
+[
+  {
+    "card": "plaza",
+    "condition": "True"
+  },
+  {
+    "card": "guide",
+    "condition": {
+      "LessThan": {
+        "first": "CountHand",
+        "second": {
+          "Int": 5
+        }
+      }
+    }
+  },
+  {
+    "card": "ratcatcher",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInDeck": "estate"
+        },
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "duplicate",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountEmptyPiles",
+        "second": {
+          "Int": 2
+        }
+      }
+    }
+  },
+  {
+    "card": "wine_merchant",
+    "condition": "True"
+  },
+  {
+    "card": "pixie",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 5
+        }
+      }
+    }
+  },
+  {
+    "card": "faithful_hound",
+    "condition": "True"
+  },
+  {
+    "card": "hunting_lodge",
+    "condition": {
+      "LessThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 2
+        }
+      }
+    }
+  },
+  {
+    "card": "sanctuary",
+    "condition": "True"
+  },
+  {
+    "card": "sleigh",
+    "condition": {
+      "LessThan": {
+        "first": "CountEmptyPiles",
+        "second": {
+          "Int": 0
+        }
+      }
+    }
+  },
+  {
+    "card": "black_cat",
+    "condition": "True"
+  },
+  {
+    "card": "falconer",
+    "condition": "True"
+  },
+  {
+    "card": "architects_guild",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountGainedThisTurn",
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "cave_dwellers",
+    "condition": "True"
+  },
+  {
+    "card": "desert_guides",
+    "condition": "True"
+  },
+  {
+    "card": "market_towns",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "mountain_folk",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountFavors",
+        "second": {
+          "Int": 4
+        }
+      }
+    }
+  },
+  {
+    "card": "peaceful_cult",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "trappers_lodge",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountGainedThisTurn",
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "woodworkers_guild",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "gold_mine",
+    "condition": {
+      "EqualTo": {
+        "first": "CountDebt",
+        "second": {
+          "Int": 0
+        }
+      }
+    }
+  },
+  {
+    "card": "snake_witch",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInSupply": "curse"
+        },
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "mountain_shrine",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountCardsInTrash",
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "scheme",
+    "condition": "True"
+  },
+  {
+    "card": "mining_village",
+    "condition": {
+      "LessThan": {
+        "first": "CountTurnNumber",
+        "second": {
+          "Int": 0
+        }
+      }
+    }
+  }
+]

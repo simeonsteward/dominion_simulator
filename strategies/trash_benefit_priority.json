@@ -1,7 +1,128 @@
 [
-  { "card": "curse", "condition": "True" },
-  { "card": "estate", "condition": "True" },
-  { "card": "copper", "condition": "True" },
-  { "card": "duchy", "condition": "True" },
-  { "card": "province", "condition": "True" }
+  {
+    "card": "silver",
+    "condition": {
+      "GreaterThan": {
+        "first": "CountDistinctTreasuresInTrash",
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "curse",
+    "condition": "True"
+  },
+  {
+    "card": "estate",
+    "condition": "True"
+  },
+  {
+    "card": "hovel",
+    "condition": "True"
+  },
+  {
+    "card": "necropolis",
+    "condition": "True"
+  },
+  {
+    "card": "overgrown_estate",
+    "condition": "True"
+  },
+  {
+    "card": "abandoned_mine",
+    "condition": "True"
+  },
+  {
+    "card": "ruined_library",
+    "condition": "True"
+  },
+  {
+    "card": "ruined_market",
+    "condition": "True"
+  },
+  {
+    "card": "ruined_village",
+    "condition": "True"
+  },
+  {
+    "card": "survivors",
+    "condition": "True"
+  },
+  {
+    "card": "copper",
+    "condition": "True"
+  },
+  {
+    "card": "fortress",
+    "condition": "True"
+  },
+  {
+    "card": "squire",
+    "condition": {
+      "LessThan": {
+        "first": "CountEmptyPiles",
+        "second": {
+          "Int": 3
+        }
+      }
+    }
+  },
+  {
+    "card": "rats",
+    "condition": {
+      "GreaterThan": {
+        "first": {
+          "CountInDeck": "rats"
+        },
+        "second": {
+          "Int": 2
+        }
+      }
+    }
+  },
+  {
+    "card": "feodum",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInDeck": "silver"
+        },
+        "second": {
+          "Int": 9
+        }
+      }
+    }
+  },
+  {
+    "card": "hunting_grounds",
+    "condition": {
+      "GreaterThan": {
+        "first": "CountEmptyPiles",
+        "second": {
+          "Int": 0
+        }
+      }
+    }
+  },
+  {
+    "card": "sir_vander",
+    "condition": {
+      "GreaterThan": {
+        "first": "CountEmptyPiles",
+        "second": {
+          "Int": 0
+        }
+      }
+    }
+  },
+  {
+    "card": "duchy",
+    "condition": "True"
+  },
+  {
+    "card": "province",
+    "condition": "True"
+  }
 ]

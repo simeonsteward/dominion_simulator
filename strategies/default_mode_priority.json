@@ -1,0 +1,426 @@
+[
+  {
+    "card": "doctor",
+    "mode": "curse",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInDeck": "curse"
+        },
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "doctor",
+    "mode": "copper",
+    "condition": {
+      "GreaterThan": {
+        "first": {
+          "CountInDeck": "copper"
+        },
+        "second": {
+          "CountInDeck": "estate"
+        }
+      }
+    }
+  },
+  {
+    "card": "doctor",
+    "mode": "estate",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInDeck": "estate"
+        },
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "journeyman",
+    "mode": "copper",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInDeck": "copper"
+        },
+        "second": {
+          "Int": 4
+        }
+      }
+    }
+  },
+  {
+    "card": "journeyman",
+    "mode": "estate",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInDeck": "estate"
+        },
+        "second": {
+          "Int": 2
+        }
+      }
+    }
+  },
+  {
+    "card": "journeyman",
+    "mode": "curse",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInDeck": "curse"
+        },
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "graverobber",
+    "mode": "trash_gain",
+    "condition": {
+      "GreaterThan": {
+        "first": "CountCardsInTrash",
+        "second": {
+          "Int": 0
+        }
+      }
+    }
+  },
+  {
+    "card": "graverobber",
+    "mode": "gain_trash",
+    "condition": "True"
+  },
+  {
+    "card": "squire",
+    "mode": "actions",
+    "condition": {
+      "EqualTo": {
+        "first": "CountActions",
+        "second": {
+          "Int": 0
+        }
+      }
+    }
+  },
+  {
+    "card": "squire",
+    "mode": "buys",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountBuysNow",
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "squire",
+    "mode": "silver",
+    "condition": "True"
+  },
+  {
+    "card": "count",
+    "mode": "copper",
+    "condition": {
+      "EqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 5
+        }
+      }
+    }
+  },
+  {
+    "card": "amulet",
+    "mode": "trash",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInDeck": "estate"
+        },
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "amulet",
+    "mode": "trash",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInDeck": "curse"
+        },
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "amulet",
+    "mode": "silver",
+    "condition": {
+      "EqualTo": {
+        "first": {
+          "CountInDeck": "silver"
+        },
+        "second": {
+          "Int": 0
+        }
+      }
+    }
+  },
+  {
+    "card": "amulet",
+    "mode": "coins",
+    "condition": "True"
+  },
+  {
+    "card": "miser",
+    "mode": "coins",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountTavern",
+        "second": {
+          "Int": 5
+        }
+      }
+    }
+  },
+  {
+    "card": "miser",
+    "mode": "mat",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInDeck": "copper"
+        },
+        "second": {
+          "Int": 3
+        }
+      }
+    }
+  },
+  {
+    "card": "miser",
+    "mode": "coins",
+    "condition": "True"
+  },
+  {
+    "card": "crown",
+    "mode": "coins",
+    "condition": {
+      "LessThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "advance",
+    "mode": "pass",
+    "condition": {
+      "LessThanOrEqualTo": {
+        "first": {
+          "CountTypeInDeck": "Action"
+        },
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "werewolf",
+    "mode": "hex",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountOpponentHand",
+        "second": {
+          "Int": 5
+        }
+      }
+    }
+  },
+  {
+    "card": "werewolf",
+    "mode": "draw",
+    "condition": "True"
+  },
+  {
+    "card": "treasurer",
+    "mode": "gain_from_trash",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountDistinctTreasuresInTrash",
+        "second": {
+          "Int": 2
+        }
+      }
+    }
+  },
+  {
+    "card": "barge",
+    "mode": "defer",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 6
+        }
+      }
+    }
+  },
+  {
+    "card": "barge",
+    "mode": "now",
+    "condition": "True"
+  },
+  {
+    "card": "village_green",
+    "mode": "defer",
+    "condition": {
+      "LessThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 2
+        }
+      }
+    }
+  },
+  {
+    "card": "village_green",
+    "mode": "now",
+    "condition": "True"
+  },
+  {
+    "card": "kitsune",
+    "mode": "curse",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountTurnNumber",
+        "second": {
+          "Int": 10
+        }
+      }
+    }
+  },
+  {
+    "card": "kitsune",
+    "mode": "coin",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountCoinsNow",
+        "second": {
+          "Int": 6
+        }
+      }
+    }
+  },
+  {
+    "card": "kitsune",
+    "mode": "actions",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 4
+        }
+      }
+    }
+  },
+  {
+    "card": "kitsune",
+    "mode": "silver",
+    "condition": "True"
+  },
+  {
+    "card": "sickness",
+    "mode": "discard",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 6
+        }
+      }
+    }
+  },
+  {
+    "card": "sickness",
+    "mode": "curse_topdeck",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInSupply": "curse"
+        },
+        "second": {
+          "Int": 1
+        }
+      }
+    }
+  },
+  {
+    "card": "sickness",
+    "mode": "discard",
+    "condition": "True"
+  },
+  {
+    "card": "minion",
+    "mode": "discard_hand",
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": {
+          "CountInDeck": "minion"
+        },
+        "second": {
+          "Int": 2
+        }
+      }
+    }
+  },
+  {
+    "card": "minion",
+    "mode": "discard_hand",
+    "condition": {
+      "LessThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 2
+        }
+      }
+    }
+  },
+  {
+    "card": "minion",
+    "mode": "coins",
+    "condition": {
+      "LessThan": {
+        "first": "CountCoinsNow",
+        "second": {
+          "Int": 5
+        }
+      }
+    }
+  },
+  {
+    "card": "minion",
+    "mode": "discard_hand",
+    "condition": "True"
+  }
+]

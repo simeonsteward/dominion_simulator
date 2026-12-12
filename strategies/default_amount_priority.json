@@ -1,0 +1,90 @@
+[
+  {
+    "card": "hostelry",
+    "amount": 0,
+    "condition": {
+      "EqualTo": {
+        "first": {
+          "CountInSupply": "horse"
+        },
+        "second": {
+          "Int": 0
+        }
+      }
+    }
+  },
+  {
+    "card": "cage",
+    "amount": 0,
+    "condition": {
+      "LessThanOrEqualTo": {
+        "first": {
+          "CountInSupply": "province"
+        },
+        "second": {
+          "Int": 2
+        }
+      }
+    }
+  },
+  {
+    "card": "cage",
+    "amount": 4,
+    "condition": "True"
+  },
+  {
+    "card": "grotto",
+    "amount": 0,
+    "condition": {
+      "LessThanOrEqualTo": {
+        "first": {
+          "CountInSupply": "province"
+        },
+        "second": {
+          "Int": 2
+        }
+      }
+    }
+  },
+  {
+    "card": "grotto",
+    "amount": 0,
+    "condition": {
+      "LessThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 2
+        }
+      }
+    }
+  },
+  {
+    "card": "grotto",
+    "amount": 4,
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountHand",
+        "second": {
+          "Int": 5
+        }
+      }
+    }
+  },
+  {
+    "card": "grotto",
+    "amount": 1,
+    "condition": {
+      "GreaterThanOrEqualTo": {
+        "first": "CountVp",
+        "second": {
+          "Int": 15
+        }
+      }
+    }
+  },
+  {
+    "card": "grotto",
+    "amount": 2,
+    "condition": "True"
+  }
+]
