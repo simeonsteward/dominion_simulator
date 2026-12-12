@@ -262,6 +262,15 @@ func ensureSupplyCount(k *Kingdom, id string, min int) {
 // pile). Must be called after Restrict/InitOrderedPiles/landscapes
 // and before any play, exactly as RunGame calls it; tests call it
 // directly on manually restricted kingdoms.
+//
+// Wave 7 (Inherited trait): after both players' Initialize /
+// InitializeVariant completes, each pile traited "inherited" (traits
+// are assigned by selectTraitsForGame BEFORE this step in RunGame —
+// Restrict → Bane → InitOrderedPiles → selectTraits → landscapes →
+// setupStartingDecks; verified, no reordering needed) replaces one
+// starting Estate per player with a copy of the traited card (see
+// applyInheritedTraitSetup for the exact replacement mechanics and
+// the documented deviations from the real pre-shuffle replacement).
 func setupStartingDecks(k *Kingdom, seed int64, p1, p2 *Player) error {
 	if k == nil {
 		return errors.New("setupStartingDecks.NilKingdom")
@@ -284,26 +293,145 @@ func setupStartingDecks(k *Kingdom, seed int64, p1, p2 *Player) error {
 		}
 	}
 
+	var initErr error
 	if heirloomID == "" && len(shelterIDs) == 0 {
 		if err := p1.Initialize(k); err != nil {
-			return err
+			initErr = err
+		} else {
+			initErr = p2.Initialize(k)
 		}
-		return p2.Initialize(k)
+	} else {
+		emptyBefore, stateBefore := k.EmptyPilesTo, k.GameState
+		err1 := p1.InitializeVariant(k, heirloomID, shelterIDs)
+		var err2 error
+		if err1 == nil {
+			err2 = p2.InitializeVariant(k, heirloomID, shelterIDs)
+		}
+		// Setup takes must not end the game (see doc comment).
+		k.EmptyPilesTo = emptyBefore
+		k.GameState = stateBefore
+		if err1 != nil {
+			initErr = err1
+		} else {
+			initErr = err2
+		}
 	}
+	if initErr != nil {
+		return initErr
+	}
+	// Wave 7 (Inherited): traits were assigned before starting decks
+	// are built (see doc comment), so the traited pile(s) are known
+	// here. Runs on BOTH the plain and variant paths.
+	applyInheritedTraitSetup(k, p1, p2)
+	return nil
+}
 
-	emptyBefore, stateBefore := k.EmptyPilesTo, k.GameState
-	err1 := p1.InitializeVariant(k, heirloomID, shelterIDs)
-	var err2 error
-	if err1 == nil {
-		err2 = p2.InitializeVariant(k, heirloomID, shelterIDs)
+// inheritedTraitedPiles returns the sorted pile IDs traited
+// "inherited" in k. A split pile's trait is recorded under BOTH
+// halves (selectTraitsForGame); the bottom half is skipped when its
+// top half is also inherited-traited, so a split pile replaces one
+// Estate per player total (with 2 players both take the top half,
+// matching the real pile's turn-order dealing).
+func inheritedTraitedPiles(k *Kingdom) []string {
+	if k == nil || len(k.Traits) == 0 {
+		return nil
 	}
-	// Setup takes must not end the game (see doc comment).
+	set := map[string]bool{}
+	for pileID, traitID := range k.Traits {
+		if normalizeSetupID(traitID) == "inherited" {
+			set[normalizeSetupID(pileID)] = true
+		}
+	}
+	var piles []string
+	for pileID := range set {
+		skip := false
+		for _, pair := range splitPilePairs {
+			if pair[1] == pileID && set[pair[0]] {
+				skip = true
+				break
+			}
+		}
+		if !skip {
+			piles = append(piles, pileID)
+		}
+	}
+	sort.Strings(piles)
+	return piles
+}
+
+// removeOneEstateForInherited removes one Estate copy from p's zones
+// in the order Discard (most-recent copy first), Deck (front first),
+// Hand. It reports whether a copy was found. Cards ownership is the
+// caller's job (decremented only on a successful removal).
+func removeOneEstateForInherited(p *Player) bool {
+	for i := len(p.Discard) - 1; i >= 0; i-- {
+		if p.Discard[i] == "estate" {
+			p.Discard = append(p.Discard[:i], p.Discard[i+1:]...)
+			return true
+		}
+	}
+	for i, cardID := range p.Deck {
+		if cardID == "estate" {
+			p.Deck = append(p.Deck[:i], p.Deck[i+1:]...)
+			return true
+		}
+	}
+	if p.Hand["estate"] > 0 {
+		p.Hand["estate"]--
+		return true
+	}
+	return false
+}
+
+// applyInheritedTraitSetup implements the Inherited trait's setup
+// rule (Wave 7): for each pile traited "inherited", each player with
+// a starting Estate replaces one Estate with a copy of the traited
+// card. The copy is gained from its pile when PileAvailable (to the
+// discard pile, supply decremented) and otherwise placed with
+// addToDiscard (no supply change). The replaced Estate goes back to
+// the box: the Estate supply pile is untouched (starting Estates
+// bypass it in Initialize anyway).
+//
+// Deviations from the real setup (documented): the real replacement
+// happens in the starting deck BEFORE the shuffle, choosing any
+// starting card; here Initialize/InitializeVariant has already run
+// its Cleanup (shuffled + drawn 5), so the Estate is removed from
+// wherever it now sits (Discard most-recent → Deck → Hand, see
+// removeOneEstateForInherited) and the replacement lands in the
+// discard pile. Only Estates are replaced (a Shelter starting deck
+// has no Estate to replace and is skipped). The replacement is NOT
+// a gain (wiki FAQ): the Gain is made under hookDepth so
+// OnGain/WatchGain/TraitGain hooks do not fire, and the
+// GainedThisTurn entry the gain records is rolled back. As with the
+// Heirloom/Shelter setup takes, EmptyPilesTo/GameState are
+// snapshotted and restored so a setup take cannot end the game.
+func applyInheritedTraitSetup(k *Kingdom, players ...*Player) {
+	piles := inheritedTraitedPiles(k)
+	if len(piles) == 0 {
+		return
+	}
+	emptyBefore, stateBefore := k.EmptyPilesTo, k.GameState
+	for _, pileID := range piles {
+		for _, p := range players {
+			if p == nil || p.Cards["estate"] <= 0 {
+				continue
+			}
+			if !removeOneEstateForInherited(p) {
+				continue
+			}
+			p.Cards["estate"]--
+			gainedBefore := len(p.GainedThisTurn)
+			k.hookDepth++
+			gained := k.PileAvailable(pileID) && p.Gain(k, pileID, 1)
+			k.hookDepth--
+			if !gained {
+				p.addToDiscard(pileID, 1)
+			}
+			p.GainedThisTurn = p.GainedThisTurn[:gainedBefore]
+		}
+	}
 	k.EmptyPilesTo = emptyBefore
 	k.GameState = stateBefore
-	if err1 != nil {
-		return err1
-	}
-	return err2
 }
 
 func RunGame(seed int64, p1First bool, p1Priorities, p2Priorities *PlayerPriorities) (GameResult, error) {

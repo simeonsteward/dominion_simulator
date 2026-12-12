@@ -482,3 +482,144 @@ func fireTraitBuy(k *Kingdom, owner, opponent *Player, boughtID string) {
 	defer func() { k.hookDepth-- }()
 	fn(owner, opponent, k, boughtID)
 }
+
+// Wave-7 trait-step dispatch (see the Trait*Hand/Shuffle/PostDraw/Play
+// fields in card.go and docs/mechanics-hooks.md "Wave 7").
+//
+// Guard policy, uniform for all five steps: SKIP the whole batch when
+// the kingdom is nil or k.hookDepth > 0 at entry; do NOT increment
+// hookDepth while firing. These are phase/play steps analogous to
+// DurationEffect/CleanupEffect/PlayAction (unguarded in the existing
+// policy), not On*/Watch* triggers, so gains/draws/discards inside
+// them fire their own hooks normally. Only TraitGainEffect /
+// TraitBuyEffect (above) increment hookDepth during their firing, like
+// the other On* hooks. A nil kingdom resolves to no trait (TraitOf),
+// so steps with a nil kingdom (public Cleanup(), a shuffle outside
+// Turn-driven play) fire nothing.
+
+type traitStepSelector func(*Card) func(owner, opponent *Player, kingdom *Kingdom, cardID string)
+
+// traitStepFnFor resolves pileID's trait card and returns its selected
+// trait-step field (nil when the pile is untraited, the trait is
+// unregistered, or the field is nil).
+func traitStepFnFor(k *Kingdom, pileID string, selectFn traitStepSelector) func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+	traitID, ok := k.TraitOf(pileID)
+	if !ok || !IsCard(traitID) {
+		return nil
+	}
+	return selectFn(MustCard(traitID))
+}
+
+// fireTraitHandStep is the shared per-copy hand scanner behind
+// TraitTurnStartHandEffect and TraitCleanupHandEffect: distinct hand
+// IDs are visited sorted (SortedHandIDs snapshot), and each traited
+// ID fires once per copy present in the snapshot taken before any
+// firing. Effects may mutate the hand freely; the firing list (and
+// per-copy counts) do not change.
+func fireTraitHandStep(p, opponent *Player, k *Kingdom, selectFn traitStepSelector) {
+	if p == nil || k == nil || k.hookDepth > 0 {
+		return
+	}
+	ids := SortedHandIDs(p)
+	counts := make(map[string]int, len(ids))
+	for _, cardID := range ids {
+		counts[cardID] = p.Hand[cardID]
+	}
+	for _, cardID := range ids {
+		fn := traitStepFnFor(k, cardID, selectFn)
+		if fn == nil {
+			continue
+		}
+		for i := 0; i < counts[cardID]; i++ {
+			fn(p, opponent, k, cardID)
+		}
+	}
+}
+
+// fireTraitTurnStartHandEffects runs TraitTurnStartHandEffect per
+// traited hand copy. Turn calls it after DurationEffects and the
+// landscape TurnStartEffects, before CallReserve("turn_start").
+func (p *Player) fireTraitTurnStartHandEffects(opponent *Player, kingdom *Kingdom) {
+	fireTraitHandStep(p, opponent, kingdom, func(c *Card) func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+		return c.TraitTurnStartHandEffect
+	})
+}
+
+// fireTraitCleanupHandEffects runs TraitCleanupHandEffect per traited
+// hand copy. cleanup calls it after CleanupEffects and the
+// GainedThisTurn/BoughtThisTurn reset, before the hand discard.
+func (p *Player) fireTraitCleanupHandEffects(opponent *Player, kingdom *Kingdom) {
+	fireTraitHandStep(p, opponent, kingdom, func(c *Card) func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+		return c.TraitCleanupHandEffect
+	})
+}
+
+// fireTraitShuffleEffects runs TraitShuffleEffect once per DISTINCT
+// traited pile ID present in the deck after the shuffle (sorted).
+// shuffle() calls it after the merge/shuffle/Shadow partition and
+// after owned Projects' OnShuffleEffects, with opponent nil and
+// kingdom = the player's lastKingdom (nil outside Turn-driven play
+// fires nothing). The distinct-ID list is snapshotted first; effects
+// manipulate the deck themselves (Fated: move one copy to the top or
+// bottom).
+func (p *Player) fireTraitShuffleEffects() {
+	if p == nil || p.lastKingdom == nil || p.lastKingdom.hookDepth > 0 {
+		return
+	}
+	k := p.lastKingdom
+	seen := map[string]bool{}
+	var ids []string
+	for _, cardID := range p.Deck {
+		if seen[cardID] {
+			continue
+		}
+		seen[cardID] = true
+		if traitStepFnFor(k, cardID, func(c *Card) func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+			return c.TraitShuffleEffect
+		}) != nil {
+			ids = append(ids, cardID)
+		}
+	}
+	sort.Strings(ids)
+	for _, cardID := range ids {
+		if fn := traitStepFnFor(k, cardID, func(c *Card) func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+			return c.TraitShuffleEffect
+		}); fn != nil {
+			fn(p, nil, k, cardID)
+		}
+	}
+}
+
+// fireTraitPostDrawEffects runs TraitPostDrawEffect once per traited
+// copy in discardedFromPlay (the copies discarded from play during
+// this cleanup, in discard order). cleanup calls it after the
+// cleanup draw. Effects typically locate the copy in owner.Discard
+// (Tireless topdecks it after the draw; Reckless can return it to its
+// pile).
+func fireTraitPostDrawEffects(p, opponent *Player, k *Kingdom, discardedFromPlay []string) {
+	if p == nil || k == nil || k.hookDepth > 0 {
+		return
+	}
+	for _, cardID := range discardedFromPlay {
+		if fn := traitStepFnFor(k, cardID, func(c *Card) func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+			return c.TraitPostDrawEffect
+		}); fn != nil {
+			fn(p, opponent, k, cardID)
+		}
+	}
+}
+
+// fireTraitPlayEffect runs the TraitPlayEffect of playedID's trait
+// once, if the played pile is traited. noteActionPlayed calls it
+// after fireWatchPlay and before the caller's CallReserve
+// ("after_action").
+func fireTraitPlayEffect(p, opponent *Player, k *Kingdom, playedID string) {
+	if p == nil || k == nil || k.hookDepth > 0 {
+		return
+	}
+	if fn := traitStepFnFor(k, playedID, func(c *Card) func(owner, opponent *Player, kingdom *Kingdom, cardID string) {
+		return c.TraitPlayEffect
+	}); fn != nil {
+		fn(p, opponent, k, playedID)
+	}
+}

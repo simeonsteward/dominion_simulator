@@ -127,8 +127,13 @@ type Player struct {
 	// (TwiceMiserable implies Miserable semantics — VP prefers the
 	// Twice penalty); LostInTheWoods is only read by plug-in effects
 	// (Fool) this wave. Engine read sites: Deluded shortens the
-	// cleanup draw to 3, Envious discounts Silver/Gold treasure plays
-	// by $1 per copy, Miserable/TwiceMiserable subtract VP in VP().
+	// cleanup draw to 3 while still held at cleanup, Envious discounts
+	// Silver/Gold treasure plays by $1 per copy,
+	// Miserable/TwiceMiserable subtract VP in VP(). Wave 7 buy-phase
+	// returns: Deluded is returned at PurchasePhase entry (blocking
+	// Action buys that phase) and Envious at endOfBuyPhase — the drawn
+	// Deluded hand correctly happens at the END of the gaining turn,
+	// before the next buy phase returns the state.
 	Deluded        bool
 	Envious        bool
 	Miserable      bool
@@ -193,6 +198,10 @@ func (p *Player) shuffle() {
 	// kingdom is lastKingdom (nil outside Turn-driven play); see
 	// fireOnShuffleProjectEffects in landscapes.go.
 	p.fireOnShuffleProjectEffects()
+	// Wave 7: traited cards' TraitShuffleEffects (Fated) run after the
+	// Project shuffle step, once per distinct traited pile ID now in
+	// the deck; the effect moves one copy itself (top/bottom).
+	p.fireTraitShuffleEffects()
 }
 
 func (p *Player) Draw(n int) {
@@ -252,12 +261,19 @@ func (p *Player) Cleanup() {
 //     CardsInPlay/Hand/Deck/Discard (e.g. remove their own copy to
 //     topdeck/exile/trash it) — those mutations are honoured below.
 //  3. Reset GainedThisTurn/BoughtThisTurn to nil.
+//     3b. (Wave 7) TraitCleanupHandEffects for traited hand copies
+//     (Friendly/Patient), once per copy, BEFORE the hand discard — a
+//     copy an effect moves out of Hand (topdeck/set-aside) survives.
 //  4. Discard the live Hand, then discard the LIVE CardsInPlay remainder
 //     minus the retained copies. A copy removed/topdecked/exiled by a
 //     CleanupEffect therefore does not also land in the discard pile.
+//     The copies discarded from play here are collected in order.
 //  5. Draw 5 and reset Actions/Buys/Coins/MerchantBonus/CostReduction
 //     and NoBuyThisTurn (the no-buy flag belongs to the ending turn;
 //     PendingNoBuy for a queued extra turn is untouched).
+//     5b. (Wave 7) TraitPostDrawEffects for the step-4 copies (Tireless
+//     topdecking happens AFTER the draw, per its FAQ; the effect
+//     finds its copy in the discard pile).
 //
 // The hand discard does not fire OnDiscardEffect, as before.
 func (p *Player) cleanup(opponent *Player, kingdom *Kingdom) {
@@ -320,6 +336,12 @@ func (p *Player) cleanup(opponent *Player, kingdom *Kingdom) {
 	// its gains are recorded, no CleanupEffects run, tracking cleared).
 	p.GainedThisTurn = nil
 	p.BoughtThisTurn = nil
+	// Wave 7 step 3b: TraitCleanupHandEffects (Friendly/Patient) run
+	// now — after CleanupEffects and the tracking reset above, before
+	// the hand discard. Per traited hand copy (snapshot); effects may
+	// move their copy out of Hand so it survives step 4. A nil kingdom
+	// (public Cleanup()) fires nothing.
+	p.fireTraitCleanupHandEffects(opponent, kingdom)
 	// Discard the live hand (copies an effect moved into/out of Hand are
 	// honoured), then the live in-play remainder minus retained copies.
 	for cardID, count := range p.Hand {
@@ -329,6 +351,10 @@ func (p *Player) cleanup(opponent *Player, kingdom *Kingdom) {
 	}
 	p.Hand = map[string]int{}
 	var retained []string
+	// Wave 7 TraitPostDrawEffect snapshot: the copies discarded from
+	// play in this step (discard order). Retained copies and copies a
+	// CleanupEffect already moved out of play are excluded.
+	var discardedFromPlay []string
 	for _, cardID := range p.CardsInPlay {
 		if keep[cardID] > 0 {
 			keep[cardID]--
@@ -336,16 +362,25 @@ func (p *Player) cleanup(opponent *Player, kingdom *Kingdom) {
 			continue
 		}
 		p.Discard = append(p.Discard, cardID)
+		discardedFromPlay = append(discardedFromPlay, cardID)
 	}
 	p.CardsInPlay = retained
 	// Wave 6 (Deluded state): a Deluded player draws only 3 cards in
-	// cleanup instead of 5. The state itself persists until a plug-in
-	// effect replaces it (core only reads the flag here).
+	// cleanup instead of 5. Wave 7: the flag is normally returned at
+	// the next PurchasePhase entry (see there), so this draw-3 only
+	// applies when Deluded is still held at cleanup — i.e. gained
+	// after this turn's buy phase (or on the opponent's turn before
+	// this turn's buy phase has returned it ... see PurchasePhase:
+	// the hand drawn here at the END of the gaining turn is the one
+	// played next turn, whose buy phase then returns Deluded).
 	drawCount := 5
 	if p.Deluded {
 		drawCount = 3
 	}
 	p.Draw(drawCount)
+	// Wave 7 step 5b: TraitPostDrawEffects (Tireless) fire AFTER the
+	// cleanup draw, once per copy discarded from play above.
+	fireTraitPostDrawEffects(p, opponent, kingdom, discardedFromPlay)
 	p.Actions = 1
 	p.Buys = 1
 	p.Coins = 0
@@ -422,7 +457,9 @@ func (p *Player) PlayActionFromHand(cardID string, opponent *Player, kingdom *Ki
 //  1. if no action has been recorded yet this turn, record cardID in
 //     FirstActionPlayedID (before watchers fire, so a watcher such as
 //     Citadel can tell this play is the turn's first);
-//  2. fire WatchPlay watchers (observers.go; hookDepth-guarded).
+//  2. fire WatchPlay watchers (observers.go; hookDepth-guarded);
+//  3. (Wave 7) fire the played pile's TraitPlayEffect, if traited
+//     (Inspiring/Reckless extend this play's instructions here).
 //
 // The caller then runs CallReserve("after_action"). Night plays and
 // Capitalism buy-phase plays deliberately do not call this.
@@ -431,6 +468,7 @@ func (p *Player) noteActionPlayed(cardID string, opponent *Player, kingdom *King
 		p.FirstActionPlayedID = cardID
 	}
 	fireWatchPlay(kingdom, p, opponent, cardID)
+	fireTraitPlayEffect(p, opponent, kingdom, cardID)
 }
 
 func (p *Player) ActionPhase(opponent *Player, kingdom *Kingdom) {
@@ -644,9 +682,37 @@ func (p *Player) PlayTreasures(opponent *Player, kingdom *Kingdom) {
 func (p *Player) endOfBuyPhase(opponent *Player, kingdom *Kingdom) {
 	p.fireEndOfBuyProjectEffects(opponent, kingdom)
 	p.CallReserve("end_of_buy", opponent, kingdom)
+	// Wave 7 (Envious state return): Envious is returned at the end of
+	// the buy phase. Clearing here (endOfBuyPhase runs exactly once
+	// per PurchasePhase on every exit path) rather than at
+	// PurchasePhase entry is deliberate: in this engine's phase model
+	// PlayTreasures runs BEFORE PurchasePhase, and treasures played
+	// this turn — including Silver/Gold plays through
+	// playTreasureFromHand during the buy phase itself — must still
+	// be discounted. The printed "return at Buy-phase start, affects
+	// the rest of the turn" window maps to [PlayTreasures ..
+	// endOfBuyPhase] here; a treasure played after the buy phase
+	// (e.g. via a later effect) is undiscounted, an accepted
+	// phase-model deviation (see docs/mechanics-hooks.md Wave 7).
+	if p.Envious {
+		p.Envious = false
+	}
 }
 
 func (p *Player) PurchasePhase(opponent *Player, kingdom *Kingdom) {
+	// Wave 7 (Deluded state return): Deluded is returned at the START
+	// of the buy phase and blocks buying Action cards for the rest of
+	// this PurchasePhase. Capture + clear immediately at entry, so
+	// the flag is returned even on the debt-blocked / no-buy /
+	// nil-priorities exits below (their buy loop never runs, so the
+	// restriction simply has nothing to block that phase). The local
+	// deludedActive (not the cleared field) gates the card-buy loop.
+	// Landscape buys (Events/Projects) are not Action cards and are
+	// unaffected. Gaining Actions (as opposed to buying) is unaffected.
+	deludedActive := p.Deluded
+	if deludedActive {
+		p.Deluded = false
+	}
 	// Pay off Debt with coins on hand before buying anything.
 	for p.Debt > 0 && p.Coins > 0 {
 		p.Debt--
@@ -690,6 +756,12 @@ func (p *Player) PurchasePhase(opponent *Player, kingdom *Kingdom) {
 		purchased := false
 		for _, priority := range p.Priorities.BuyPriority {
 			card := MustCard(priority.CardID)
+			// Wave 7 (Deluded): while deludedActive, Action cards
+			// cannot be BOUGHT this phase (treasures/victory cards
+			// and landscape buys are unaffected; gains are not buys).
+			if deludedActive && card.HasType(CardTypeAction) {
+				continue
+			}
 			// Wave 6: trait-adjusted cost first, then the player's
 			// CostReduction, floored at 0. Potion/Debt costs below are
 			// untouched by traits (coin cost only).
@@ -1140,6 +1212,10 @@ func (p *Player) Turn(opponent *Player, kingdom *Kingdom) {
 	// prophecies' TurnStartEffects — after DurationEffects and before
 	// CallReserve("turn_start")/the Action phase (see landscapes.go).
 	p.fireTurnStartLandscapeEffects(opponent, kingdom)
+	// Wave 7: traited hand cards' TraitTurnStartHandEffects (Shy),
+	// once per traited copy in hand — after DurationEffects and the
+	// landscape turn-start step, before CallReserve("turn_start").
+	p.fireTraitTurnStartHandEffects(opponent, kingdom)
 	p.CallReserve("turn_start", opponent, kingdom)
 	p.ActionPhase(opponent, kingdom)
 	p.PlayTreasures(opponent, kingdom)
@@ -1180,9 +1256,10 @@ func (p *Player) VP() int {
 //
 // States are independent: gaining one never clears another (a player
 // can be Deluded and Envious at once), except that misery upgrades as
-// above. Unknown IDs and a nil player are no-ops. Clearing/replacing
-// a state (e.g. when a Hex's effect ends) is the plug-in's job: set
-// the fields directly.
+// above. Unknown IDs and a nil player are no-ops. Clearing: since
+// Wave 7 the engine itself returns Deluded at PurchasePhase entry
+// and Envious at endOfBuyPhase; other clearing/replacing (e.g. when
+// a Hex's effect ends) remains the plug-in's job via the fields.
 func (p *Player) GainState(stateID string) {
 	if p == nil {
 		return
