@@ -121,17 +121,6 @@ func alliesEffectiveHand(p *Player, selfID string) int {
 	return n
 }
 
-func alliesSortedHandIDs(p *Player) []string {
-	ids := make([]string, 0, len(p.Hand))
-	for id, n := range p.Hand {
-		if n > 0 {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	return ids
-}
-
 func alliesRemoveFromDiscard(p *Player, cardID string) bool {
 	for i := len(p.Discard) - 1; i >= 0; i-- {
 		if p.Discard[i] == cardID {
@@ -142,23 +131,27 @@ func alliesRemoveFromDiscard(p *Player, cardID string) bool {
 	return false
 }
 
-// alliesPlayFree plays cardID for free (no Action is spent) from p's hand
-// (fromDiscard=false) or discard pile, invoking its Action/Treasure effect.
-func alliesPlayFree(owner, opponent *Player, kingdom *Kingdom, cardID string, fromDiscard bool) bool {
+// alliesPlayTreasureFromHandFree plays cardID for free (no Action is
+// spent) from owner's hand, invoking its effect. Content wrapper
+// retained for the Specialist Treasure lane: canonical
+// PlayCardFromHandFree is Action-only and does not cover hand
+// Treasures (docs/common-mechanics.md §3/§5), while every other
+// former alliesPlayFree call site now uses the canonical helpers
+// (PlayCardFromHandFree for hand Actions, PlayCardFromDiscardFree
+// for discard plays). This wrapper preserves the former
+// alliesPlayFree hand-path order and dispatch exactly: Hand--,
+// append to CardsInPlay, then PlayAction for an Action with an
+// effect, else (for a Treasure) PlayTreasureFull, falling back to
+// PlayTreasure.
+func alliesPlayTreasureFromHandFree(owner, opponent *Player, kingdom *Kingdom, cardID string) bool {
 	if cardID == "" || !IsCard(cardID) {
 		return false
 	}
 	card := MustCard(cardID)
-	if fromDiscard {
-		if !alliesRemoveFromDiscard(owner, cardID) {
-			return false
-		}
-	} else {
-		if owner.Hand[cardID] < 1 {
-			return false
-		}
-		owner.Hand[cardID]--
+	if owner.Hand[cardID] < 1 {
+		return false
 	}
+	owner.Hand[cardID]--
 	owner.CardsInPlay = append(owner.CardsInPlay, cardID)
 	if card.HasType(CardTypeAction) && card.PlayAction != nil {
 		card.PlayAction(owner, opponent, kingdom)
@@ -194,7 +187,7 @@ func alliesPickHandAction(owner *Player, excludeID string, excludeDuration bool)
 	}
 	best := ""
 	bestCost := -1
-	for _, id := range alliesSortedHandIDs(owner) {
+	for _, id := range SortedHandIDs(owner) {
 		if id == excludeID {
 			continue
 		}
@@ -223,7 +216,7 @@ func alliesPickHandTreasure(owner *Player) string {
 	}
 	best := ""
 	bestCost := -1
-	for _, id := range alliesSortedHandIDs(owner) {
+	for _, id := range SortedHandIDs(owner) {
 		card := MustCard(id)
 		if !card.HasType(CardTypeTreasure) {
 			continue
@@ -313,7 +306,7 @@ func alliesTrashExcluding(owner, opponent *Player, kingdom *Kingdom, excludeID s
 			return cand
 		}
 	}
-	for _, cand := range alliesSortedHandIDs(owner) {
+	for _, cand := range SortedHandIDs(owner) {
 		if cand != excludeID {
 			return cand
 		}
@@ -346,7 +339,7 @@ func alliesTrashByType(owner, opponent *Player, kingdom *Kingdom, excludeID stri
 	}
 	best := ""
 	bestCost := -1 << 30
-	for _, id := range alliesSortedHandIDs(owner) {
+	for _, id := range SortedHandIDs(owner) {
 		if !matches(id) {
 			continue
 		}
@@ -429,7 +422,7 @@ func alliesDiscardExcluding(owner, opponent *Player, kingdom *Kingdom, excludeID
 			}
 		}
 		if id == excludeID {
-			for _, cand := range alliesSortedHandIDs(owner) {
+			for _, cand := range SortedHandIDs(owner) {
 				if cand != excludeID {
 					id = cand
 					break
@@ -446,7 +439,7 @@ func alliesDiscardExcluding(owner, opponent *Player, kingdom *Kingdom, excludeID
 func alliesHighestCostInHand(p *Player, excludeID string) string {
 	best := ""
 	bestCost := -1
-	for _, id := range alliesSortedHandIDs(p) {
+	for _, id := range SortedHandIDs(p) {
 		if id == excludeID || !IsCard(id) {
 			continue
 		}
@@ -456,43 +449,6 @@ func alliesHighestCostInHand(p *Player, excludeID string) string {
 		}
 	}
 	return best
-}
-
-// alliesRemoveOneFromPlay removes the first copy of cardID from p's
-// CardsInPlay. It reports whether a copy was present.
-func alliesRemoveOneFromPlay(p *Player, cardID string) bool {
-	for i, id := range p.CardsInPlay {
-		if id == cardID {
-			p.CardsInPlay = append(p.CardsInPlay[:i], p.CardsInPlay[i+1:]...)
-			return true
-		}
-	}
-	return false
-}
-
-// alliesRemoveOneFromDurationMat removes the first copy of cardID from p's
-// DurationMat (DurationEffects own removing their entry; Turn iterates a
-// snapshot, so this is safe mid-iteration).
-func alliesRemoveOneFromDurationMat(p *Player, cardID string) bool {
-	for i, id := range p.DurationMat {
-		if id == cardID {
-			p.DurationMat = append(p.DurationMat[:i], p.DurationMat[i+1:]...)
-			return true
-		}
-	}
-	return false
-}
-
-// alliesTopdeckFromPlay moves one in-play copy of cardID onto the top of
-// p's deck (used by CleanupEffects: Merchant Camp, Tent, Student).
-// Wave-3 cleanup discards the LIVE CardsInPlay remainder after
-// CleanupEffects run, so a copy removed here does not also land in the
-// discard pile (docs/mechanics-hooks.md Cleanup order). Note the
-// topdecked copy is on the deck front before cleanup's draw-5, so a
-// full Turn may immediately draw it back into the next hand.
-func alliesTopdeckFromPlay(p *Player, cardID string) {
-	alliesRemoveOneFromPlay(p, cardID)
-	p.Deck = append([]string{cardID}, p.Deck...)
 }
 
 // alliesSkirmisherOpponents records, per Skirmisher player, the
@@ -611,28 +567,14 @@ func alliesGainCheaperNonVictory(owner, opponent *Player, kingdom *Kingdom, anch
 	return owner.Gain(kingdom, best, 1)
 }
 
-// alliesTakeRoyalGalleyTarget removes and returns the first SetAside
-// entry that is a non-Duration Action (the shape Royal Galley's
-// PlayAction set aside), or "" when none matches. SetAside entries
-// from other effects are left untouched.
-func alliesTakeRoyalGalleyTarget(p *Player) string {
-	for i, id := range p.SetAside {
-		if !IsCard(id) {
-			continue
-		}
-		card := MustCard(id)
-		if card.HasType(CardTypeAction) && !card.HasType(CardTypeDuration) {
-			p.SetAside = append(p.SetAside[:i], p.SetAside[i+1:]...)
-			return id
-		}
-	}
-	return ""
-}
-
 // alliesPickCheaperFromTrash picks a card in the kingdom trash costing
 // less than limit (Coin cost only; Potion/Debt cards skipped per the
 // chooseBuyUpToCost convention): owner's buy priorities first, then the
 // most expensive such card (ties broken by ID for determinism).
+// GENERIC-DEFERRED (docs/common-mechanics.md §2): the source zone is
+// the kingdom Trash, whereas canonical ChooseGainUpToCost picks from
+// Supply piles, and no trash-pile common helper exists, so this stays
+// prefixed (no behavior change at sweep).
 func alliesPickCheaperFromTrash(owner, opponent *Player, kingdom *Kingdom, limit int) string {
 	if kingdom == nil {
 		return ""
@@ -666,52 +608,6 @@ func alliesPickCheaperFromTrash(owner, opponent *Player, kingdom *Kingdom, limit
 		}
 		if card.Cost > bestCost {
 			best, bestCost = id, card.Cost
-		}
-	}
-	return best
-}
-
-// alliesPickSunkenAction picks the Action Sunken Treasure gains: a supply
-// Action (pile non-empty) of which the owner has no copy in play. Owner's
-// buy priorities first, then the most expensive such Action (ties broken
-// by ID for determinism). Potion/Debt Actions are skipped (see
-// chooseBuyUpToCost convention).
-func alliesPickSunkenAction(owner, opponent *Player, kingdom *Kingdom) string {
-	if kingdom == nil {
-		return ""
-	}
-	inPlay := map[string]bool{}
-	for _, id := range owner.CardsInPlay {
-		inPlay[id] = true
-	}
-	eligible := func(id string) bool {
-		if inPlay[id] || !IsCard(id) {
-			return false
-		}
-		card := MustCard(id)
-		pile := kingdom.Supply[id]
-		return card.HasType(CardTypeAction) && pile != nil && pile.Count > 0 &&
-			card.PotionCost == 0 && card.DebtCost == 0
-	}
-	for _, priority := range owner.Priorities.BuyPriority {
-		if eligible(priority.CardID) &&
-			(priority.Condition == nil || priority.Condition(owner, opponent, kingdom)) {
-			return priority.CardID
-		}
-	}
-	ids := make([]string, 0, len(kingdom.Supply))
-	for id := range kingdom.Supply {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	best := ""
-	bestCost := -1
-	for _, id := range ids {
-		if !eligible(id) {
-			continue
-		}
-		if cost := MustCard(id).Cost; cost > bestCost {
-			best, bestCost = id, cost
 		}
 	}
 	return best
@@ -759,13 +655,20 @@ func registerAlliesCards() {
 	// Merchant Camp $3, Action: +2 Actions, +1 Coin. Below the line
 	// ("when you discard this from play, you may put it onto your deck")
 	// fires via CleanupEffect (always taken; "may" choice approx).
-	// Wave-3 cleanup honors the removal, so the copy is not also
-	// discarded (see alliesTopdeckFromPlay).
+	// The CleanupEffect inlines RemoveOneFromPlay + a deck-top prepend
+	// (canonical TopdeckGainedCard does not cover the CardsInPlay
+	// source zone; docs/common-mechanics.md §2). Wave-3 cleanup
+	// discards the LIVE CardsInPlay remainder after CleanupEffects
+	// run, so a copy removed here does not also land in the discard
+	// pile (docs/mechanics-hooks.md Cleanup order). Note the
+	// topdecked copy is on the deck front before cleanup's draw-5,
+	// so a full Turn may immediately draw it back into the next hand.
 	RegisterCard(&Card{ID: "merchant_camp", Name: "Merchant Camp", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Actions += 2
 		owner.Coins += 1
 	}, CleanupEffect: func(owner, _ *Player, _ *Kingdom) {
-		alliesTopdeckFromPlay(owner, "merchant_camp")
+		RemoveOneFromPlay(owner, "merchant_camp")
+		owner.Deck = append([]string{"merchant_camp"}, owner.Deck...)
 	}})
 
 	// Sentinel $3, Action: look at the top 5 cards of your deck; you may
@@ -801,7 +704,7 @@ func registerAlliesCards() {
 	RegisterCard(&Card{ID: "importer", Name: "Importer", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.DurationMat = append(owner.DurationMat, "importer")
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
-		alliesRemoveOneFromDurationMat(owner, "importer")
+		RemoveDurationEntry(owner, "importer")
 		if kingdom == nil {
 			return
 		}
@@ -862,7 +765,7 @@ func registerAlliesCards() {
 			owner.Discard = append(owner.Discard, top)
 		}
 		if pick := alliesPickFromDiscard(owner); pick != "" {
-			alliesPlayFree(owner, opponent, kingdom, pick, true)
+			PlayCardFromDiscardFree(owner, opponent, kingdom, pick)
 		}
 	}})
 
@@ -890,8 +793,8 @@ func registerAlliesCards() {
 	// start of your next turn, play it (again) (wiki-verified text).
 	// Wave-3 remodel with the SetAside zone: PlayAction draws 1, plays
 	// the chosen non-Duration Action twice now (existing behavior:
-	// alliesPlayFree moves it to CardsInPlay and invokes it, then it
-	// is invoked once more), appends the target ID to owner.SetAside,
+	// PlayCardFromHandFree moves it to CardsInPlay and invokes it, then
+	// it is invoked once more), appends the target ID to owner.SetAside,
 	// and appends this card to DurationMat so it is retained across
 	// Cleanup. DurationEffect (next turn start) removes the mat entry,
 	// removes the first matching SetAside target, appends it to
@@ -910,7 +813,7 @@ func registerAlliesCards() {
 		if pick == "" {
 			return
 		}
-		if !alliesPlayFree(owner, opponent, kingdom, pick, false) {
+		if !PlayCardFromHandFree(owner, opponent, kingdom, pick) {
 			return
 		}
 		if card := MustCard(pick); card.PlayAction != nil {
@@ -919,8 +822,17 @@ func registerAlliesCards() {
 		owner.SetAside = append(owner.SetAside, pick)
 		owner.DurationMat = append(owner.DurationMat, "royal_galley")
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
-		alliesRemoveOneFromDurationMat(owner, "royal_galley")
-		target := alliesTakeRoyalGalleyTarget(owner)
+		RemoveDurationEntry(owner, "royal_galley")
+		// First SetAside entry that is a known non-Duration Action
+		// (unknown IDs are skipped, per docs/common-mechanics.md §5);
+		// other SetAside entries are left untouched.
+		target, _ := PopSetAside(owner, func(id string) bool {
+			if !IsCard(id) {
+				return false
+			}
+			card := MustCard(id)
+			return card.HasType(CardTypeAction) && !card.HasType(CardTypeDuration)
+		})
 		if target == "" {
 			return
 		}
@@ -1065,8 +977,8 @@ func registerAlliesCards() {
 	RegisterCard(&Card{ID: "highwayman", Name: "Highwayman", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeDuration, CardTypeAttack), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.DurationMat = append(owner.DurationMat, "highwayman")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		alliesRemoveOneFromDurationMat(owner, "highwayman")
-		if alliesRemoveOneFromPlay(owner, "highwayman") {
+		RemoveDurationEntry(owner, "highwayman")
+		if RemoveOneFromPlay(owner, "highwayman") {
 			owner.Discard = append(owner.Discard, "highwayman")
 		}
 		owner.Draw(3)
@@ -1158,11 +1070,14 @@ func registerAlliesCards() {
 	// Specialist $5, Action: you may play an Action or Treasure from your
 	// hand (for free). Choose one: play it again; or gain a copy of it.
 	// Approx: Actions (by play priority) are preferred and replayed;
-	// Treasures are played then a copy is gained.
+	// Treasures are played then a copy is gained. The Action lane uses
+	// canonical PlayCardFromHandFree; the hand-Treasure lane stays on
+	// the alliesPlayTreasureFromHandFree content wrapper (canonical
+	// hand helper is Action-only; docs/common-mechanics.md §3/§5).
 	RegisterCard(&Card{ID: "specialist", Name: "Specialist", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		pick := alliesPickHandAction(owner, "specialist", false)
 		if pick != "" {
-			if !alliesPlayFree(owner, opponent, kingdom, pick, false) {
+			if !PlayCardFromHandFree(owner, opponent, kingdom, pick) {
 				return
 			}
 			if card := MustCard(pick); card.PlayAction != nil {
@@ -1174,7 +1089,7 @@ func registerAlliesCards() {
 		if pick == "" {
 			return
 		}
-		if alliesPlayFree(owner, opponent, kingdom, pick, false) {
+		if alliesPlayTreasureFromHandFree(owner, opponent, kingdom, pick) {
 			_ = owner.Gain(kingdom, pick, 1)
 		}
 	}})
@@ -1191,7 +1106,7 @@ func registerAlliesCards() {
 		// Cheapest returnable Action in hand (excluding Swap itself).
 		ret := ""
 		retCost := -1 << 30
-		for _, id := range alliesSortedHandIDs(owner) {
+		for _, id := range SortedHandIDs(owner) {
 			if id == "swap" {
 				continue
 			}
@@ -1272,7 +1187,7 @@ func registerAlliesCards() {
 		owner.Discard = append(owner.Discard, owner.Deck...)
 		owner.Deck = nil
 		if pick := alliesPickTreasureFromDiscard(owner); pick != "" {
-			alliesPlayFree(owner, opponent, kingdom, pick, true)
+			PlayCardFromDiscardFree(owner, opponent, kingdom, pick)
 		}
 	}})
 
@@ -1406,7 +1321,7 @@ func registerAlliesCards() {
 		owner.Actions += 1
 		owner.DurationMat = append(owner.DurationMat, "warlord")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		alliesRemoveOneFromDurationMat(owner, "warlord")
+		RemoveDurationEntry(owner, "warlord")
 		owner.Draw(2)
 	}})
 
@@ -1439,11 +1354,13 @@ func registerAlliesCards() {
 	// Tent $3, Action/Fort: +2 Coin. You may rotate the Forts (omitted:
 	// own piles). Below the line ("when you discard this from play, you
 	// may put it onto your deck") fires via CleanupEffect (always
-	// taken; "may" choice approx; see alliesTopdeckFromPlay).
+	// taken; "may" choice approx; inlined RemoveOneFromPlay + deck-top
+	// prepend, as for Merchant Camp).
 	RegisterCard(&Card{ID: "tent", Name: "Tent", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2
 	}, CleanupEffect: func(owner, _ *Player, _ *Kingdom) {
-		alliesTopdeckFromPlay(owner, "tent")
+		RemoveOneFromPlay(owner, "tent")
+		owner.Deck = append([]string{"tent"}, owner.Deck...)
 	}})
 
 	// Garrison $4, Action/Duration/Fort: +2 Coin. This turn, when you
@@ -1475,7 +1392,7 @@ func registerAlliesCards() {
 			owner.NextTurnCards += copies
 		}
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		alliesRemoveOneFromDurationMat(owner, "garrison")
+		RemoveDurationEntry(owner, "garrison")
 	}})
 
 	// Hill Fort $5, Action/Fort: gain a card costing up to $4. Choose one:
@@ -1509,7 +1426,7 @@ func registerAlliesCards() {
 		}
 		owner.DurationMat = append(owner.DurationMat, "stronghold")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		alliesRemoveOneFromDurationMat(owner, "stronghold")
+		RemoveDurationEntry(owner, "stronghold")
 		owner.Draw(3)
 	}})
 
@@ -1534,7 +1451,12 @@ func registerAlliesCards() {
 	// Sunken Treasure $5, Treasure/Odyssey: gain an Action card you
 	// don't have a copy of in play. No Coin value, no cost limit
 	// (wiki-verified text). Now implemented via PlayTreasureFull
-	// (kingdom-aware) using alliesPickSunkenAction; direct
+	// (kingdom-aware): the pick is canonical ChooseGainUpToCost with
+	// ActionOnly and an Accept closure excluding IDs already in play
+	// (the §2 Accept route for this formerly prefixed helper), with a
+	// sentinel unbounded maxCost for the printed no-limit gain; buy
+	// priorities first, then the most expensive such Action, with
+	// Potion/Debt Actions skipped by the canonical picker. Direct
 	// PlayTreasureFromHand calls pass a nil kingdom, so the gain is
 	// skipped there (documented limitation of that call site).
 	RegisterCard(&Card{ID: "sunken_treasure", Name: "Sunken Treasure", Cost: 5, Types: cardTypes(CardTypeTreasure), Coin: 0, PlayTreasureFull: func(owner, opponent *Player, kingdom *Kingdom, quantity int) {
@@ -1542,7 +1464,15 @@ func registerAlliesCards() {
 			return
 		}
 		for i := 0; i < quantity; i++ {
-			if pick := alliesPickSunkenAction(owner, opponent, kingdom); pick != "" {
+			inPlay := map[string]bool{}
+			for _, id := range owner.CardsInPlay {
+				inPlay[id] = true
+			}
+			pick := ChooseGainUpToCost(owner, opponent, kingdom, 1<<30, GainOptions{
+				ActionOnly: true,
+				Accept:     func(card *Card) bool { return !inPlay[card.ID] },
+			})
+			if pick != "" {
 				_ = owner.Gain(kingdom, pick, 1)
 			}
 		}
@@ -1639,7 +1569,7 @@ func registerAlliesCards() {
 	RegisterCard(&Card{ID: "elder", Name: "Elder", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
 		if pick := alliesPickHandAction(owner, "elder", false); pick != "" {
-			alliesPlayFree(owner, opponent, kingdom, pick, false)
+			PlayCardFromHandFree(owner, opponent, kingdom, pick)
 		}
 	}})
 
@@ -1669,7 +1599,7 @@ func registerAlliesCards() {
 			}
 		}
 		if trash == "" {
-			for _, id := range alliesSortedHandIDs(owner) {
+			for _, id := range SortedHandIDs(owner) {
 				if id != "student" && MustCard(id).HasType(CardTypeTreasure) {
 					trash = id
 					break
@@ -1686,7 +1616,8 @@ func registerAlliesCards() {
 			owner.Favors += 1
 		}
 	}, CleanupEffect: func(owner, _ *Player, _ *Kingdom) {
-		alliesTopdeckFromPlay(owner, "student")
+		RemoveOneFromPlay(owner, "student")
+		owner.Deck = append([]string{"student"}, owner.Deck...)
 	}})
 
 	// Conjurer $4, Action/Duration/Wizard: gain a card costing up to $4.
@@ -1700,8 +1631,8 @@ func registerAlliesCards() {
 		}
 		owner.DurationMat = append(owner.DurationMat, "conjurer")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		alliesRemoveOneFromDurationMat(owner, "conjurer")
-		if alliesRemoveOneFromPlay(owner, "conjurer") {
+		RemoveDurationEntry(owner, "conjurer")
+		if RemoveOneFromPlay(owner, "conjurer") {
 			owner.Hand["conjurer"]++
 		}
 	}})
@@ -1881,9 +1812,9 @@ func registerAlliesLandscapes() {
 			return
 		}
 		if owner.Hand[gained] > 0 {
-			alliesPlayFree(owner, opponent, kingdom, gained, false)
+			PlayCardFromHandFree(owner, opponent, kingdom, gained)
 		} else {
-			alliesPlayFree(owner, opponent, kingdom, gained, true)
+			PlayCardFromDiscardFree(owner, opponent, kingdom, gained)
 		}
 	}})
 	// Coastal Haven: "When discarding your hand in Clean-up, you may
@@ -2051,7 +1982,7 @@ func registerAlliesLandscapes() {
 			return
 		}
 		if pick := alliesPickHandAction(owner, "", false); pick != "" {
-			alliesPlayFree(owner, opponent, kingdom, pick, false)
+			PlayCardFromHandFree(owner, opponent, kingdom, pick)
 		}
 	}})
 	// Mountain Folk: "At the start of your turn, you may spend 5 Favors

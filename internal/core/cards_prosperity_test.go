@@ -142,6 +142,22 @@ func TestVaultChoicePolicyAmountOverrideDiscardsExactlyOne(t *testing.T) {
 	}
 }
 
+func TestCityEmptyPileBonuses(t *testing.T) {
+	// emptyPileCount rewire pin: exactly two piles empty -> City draws
+	// its base card plus the >=1 bonus card, and gains the buy+coin
+	// bonuses for the >=1 and >=2 thresholds.
+	p, o, k := newTestPlayers()
+	k.Supply["silver"].Count = 0
+	k.Supply["gold"].Count = 0
+	p.Hand["city"] = 1
+	p.Cards["city"] = 1
+	p.Deck = []string{"copper", "copper", "copper"}
+	MustCard("city").PlayAction(p, o, k)
+	if p.Hand["copper"] != 2 || p.Actions != 2 || p.Buys != 1 || p.Coins != 1 {
+		t.Fatalf("city with 2 empty piles: hand=%v actions=%d buys=%d coins=%d", p.Hand, p.Actions, p.Buys, p.Coins)
+	}
+}
+
 func TestKingsCourtSkipsItselfWithTwoCopiesInHand(t *testing.T) {
 	// Self-target guard: King's Court must target Smithy (played 3x),
 	// never another King's Court copy.

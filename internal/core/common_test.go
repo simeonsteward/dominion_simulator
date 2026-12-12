@@ -549,31 +549,35 @@ func TestWeakestInHand(t *testing.T) {
 }
 
 // TestCommonDeviationsFromOldVariants pins known semantic differences
-// between the canonical common.go helpers and the still-present old
-// prefixed helpers. Each subtest documents a deviation that sweep
-// agents must be aware of (see docs/common-mechanics.md).
+// between the canonical common.go helpers and the (now deleted) old
+// prefixed helpers. Each lane documents an approved deviation taken
+// during the common-mechanics sweep (see docs/common-mechanics.md).
 func TestCommonDeviationsFromOldVariants(t *testing.T) {
 	opp := commonTestPlayer("x", nil)
 
-	// darkagesIsJunk misses Copper and cheap non-Victory cards;
-	// IsJunkTrash (the union) includes them. JunkRank is verbatim DA.
-	if darkagesIsJunk("copper") || !IsJunkTrash("copper") {
-		t.Fatal("copper: DA IsJunk false, canonical true (expected)")
+	// Canonical IsJunkTrash is the union of the old DA/Chapel predicates:
+	// Copper and cheap non-Victory cards (Pawn) count as junk (the old
+	// darkagesIsJunk missed both). JunkRank is verbatim DA ranking.
+	if !IsJunkTrash("copper") {
+		t.Fatal("copper: canonical IsJunkTrash should be true (union)")
 	}
-	if darkagesIsJunk("pawn") || !IsJunkTrash("pawn") {
-		t.Fatal("pawn: DA IsJunk false, canonical true (expected)")
+	if !IsJunkTrash("pawn") {
+		t.Fatal("pawn: canonical IsJunkTrash should be true (union)")
 	}
-	if JunkRank("pawn") != darkagesJunkRank("pawn") {
-		t.Fatal("JunkRank should stay verbatim darkagesJunkRank for known cards")
+	if JunkRank("pawn") != 2 {
+		t.Fatal("JunkRank(pawn) should stay verbatim DA rank (2)")
+	}
+	if !(JunkRank("curse") == 0 && JunkRank("province") == 1 && JunkRank("estate") == 1 && JunkRank("copper") == 2) {
+		t.Fatal("JunkRank: curse=0, Victory=1, copper=2 expected")
+	}
+	if JunkRank("nonexistent_card_xyz") != 2 {
+		t.Fatal("JunkRank unknown should be 2")
 	}
 
-	// nocturneGainUpToID does not skip Potion cards; the canonical
-	// picker does (University $2+Potion vs Copper $0, max $5).
+	// The deleted nocturneGainUpToID did not skip Potion cards; the
+	// canonical picker does (University $2+Potion vs Copper $0, max $5).
 	{
 		k := commonTestKingdom(map[string]int{"university": 10, "copper": 10})
-		if got := nocturneGainUpToID(k, 5, false, ""); got != "university" {
-			t.Fatalf("old nocturne fallback: got %q, want university", got)
-		}
 		noPri := NewPlayer("np", nil, rand.New(rand.NewSource(1)))
 		if got := ChooseGainUpToCost(noPri, opp, k, 5, GainOptions{}); got != "copper" {
 			t.Fatalf("canonical potion skip: got %q, want copper", got)
@@ -590,63 +594,51 @@ func TestCommonDeviationsFromOldVariants(t *testing.T) {
 		}
 		owner2 := commonTestPlayer("o2", nil)
 		k2 := commonTestKingdom(map[string]int{"silver": 10, "gold": 10})
-		if !empiresGainUpTo(owner2, k2, 6, nil) || owner2.Cards["gold"] != 1 {
-			t.Fatal("old empiresGainUpTo should gain gold (no priority phase)")
+		// Preservation form used by Advance/Banquet after the sweep:
+		// nil owner skips the priority phase entirely, highest cost wins.
+		id := ChooseGainUpToCost(nil, opp, k2, 6, GainOptions{})
+		if id != "gold" || !owner2.Gain(k2, id, 1) || owner2.Cards["gold"] != 1 {
+			t.Fatal("nil-owner canonical pick should gain gold (no priority phase)")
 		}
 	}
 
-	// plunderChooseGainUpToCost is priority-only (no fallback);
-	// the canonical picker falls back.
+	// The deleted plunderChooseGainUpToCost was priority-only (no
+	// fallback); the canonical picker falls back (approved deviation).
 	{
 		k := commonTestKingdom(map[string]int{"gold": 10})
 		owner := commonTestPlayer("o", nil)
-		if got := plunderChooseGainUpToCost(owner, opp, k, 6); got != "" {
-			t.Fatalf("old plunder priority-only: got %q, want empty", got)
-		}
 		if got := ChooseGainUpToCost(owner, opp, k, 6, GainOptions{}); got != "gold" {
 			t.Fatalf("canonical fallback: got %q, want gold", got)
 		}
 	}
 
-	// risingsunGainUpTo is priority-only; canonical falls back.
+	// The deleted risingsunGainUpTo was priority-only; canonical falls
+	// back (approved deviation).
 	{
 		k := commonTestKingdom(map[string]int{"silver": 10})
 		owner := commonTestPlayer("o", nil)
-		if risingsunGainUpTo(owner, opp, k, 3) {
-			t.Fatal("old risingsunGainUpTo should not gain without a priority hit")
-		}
 		if got := ChooseGainUpToCost(owner, opp, k, 3, GainOptions{}); got != "silver" {
 			t.Fatalf("canonical risingsun-family fallback: got %q, want silver", got)
 		}
 	}
 
-	// guildsExactCostAction ignores priority Conditions and
-	// potion/debt; darkagesGainActionExact is alphabetical-only.
-	// Canonical ChooseGainExactCost is priority-first (honouring
-	// Conditions) with potion/debt skipped.
+	// The deleted guildsExactCostAction ignored priority Conditions and
+	// potion/debt; the deleted darkagesGainActionExact was alphabetical-
+	// only. Canonical ChooseGainExactCost is priority-first (honouring
+	// Conditions) with potion/debt skipped (approved deviations).
 	{
 		k := commonTestKingdom(map[string]int{"university": 10, "chapel": 10, "feast": 10, "smithy": 10})
 		owner := commonTestPlayer("o", []CardCondition{commonAlways("university")})
-		if got := guildsExactCostAction(owner, k, 2); got != "university" {
-			t.Fatalf("old guilds exact (potion allowed): got %q, want university", got)
-		}
 		if got := ChooseGainExactCost(owner, opp, k, 2, true); got != "chapel" {
 			t.Fatalf("canonical exact (potion skipped): got %q, want chapel", got)
 		}
-		// False-condition priority: guilds still takes smithy via its
-		// priority scan; canonical falls back alphabetically (feast).
+		// False-condition priority: canonical falls back alphabetically.
 		owner2 := commonTestPlayer("o2", []CardCondition{commonNever("smithy")})
-		if got := guildsExactCostAction(owner2, k, 4); got != "smithy" {
-			t.Fatalf("old guilds exact (condition ignored): got %q, want smithy", got)
-		}
 		if got := ChooseGainExactCost(owner2, opp, k, 4, true); got != "feast" {
 			t.Fatalf("canonical exact fallback: got %q, want feast", got)
 		}
 		owner3 := commonTestPlayer("o3", []CardCondition{commonAlways("smithy")})
 		k3 := commonTestKingdom(map[string]int{"smithy": 10, "feast": 10})
-		if !darkagesGainActionExact(owner3, k3, 4) || owner3.Cards["feast"] != 1 {
-			t.Fatal("old darkages exact should gain feast (alphabetical, no priority phase)")
-		}
 		if got := ChooseGainExactCost(owner3, opp, k3, 4, true); got != "smithy" {
 			t.Fatalf("canonical exact priority: got %q, want smithy", got)
 		}

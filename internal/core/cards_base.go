@@ -32,12 +32,12 @@ func registerBaseCards() {
 		// junk; with no entry the fallback picks Victory cards first,
 		// reproducing the previous behaviour.
 		junkCount := 0
-		for cardID, count := range owner.Hand {
-			if count <= 0 || !IsCard(cardID) {
+		for _, cardID := range SortedHandIDs(owner) {
+			if !IsCard(cardID) {
 				continue
 			}
 			if MustCard(cardID).HasType(CardTypeVictory) {
-				junkCount += count
+				junkCount += owner.Hand[cardID]
 			}
 		}
 		amount := owner.ChooseAmount("cellar", opponent, kingdom, totalInHand(owner), junkCount)
@@ -149,12 +149,7 @@ func registerBaseCards() {
 		owner.Draw(1)
 		owner.Actions += 1
 		owner.Coins += 1
-		empties := 0
-		for _, pile := range kingdom.Supply {
-			if pile.Count == 0 {
-				empties++
-			}
-		}
+		empties := emptyPileCount(kingdom)
 		for i := 0; i < empties; i++ {
 			cardID := chooseDiscardCard(owner, opponent, kingdom, false)
 			if cardID == "" || !owner.DiscardCardFromHand(cardID, 1) {
@@ -277,16 +272,20 @@ func registerBaseCards() {
 		// An AmountPriority entry for "chapel" overrides the amount,
 		// and the picks themselves come from chooseTrashFromHand, so
 		// strategy-ranked picks are trashed even when they are not junk.
+		// Local junk predicate (deliberately NOT common JunkCountInHand /
+		// IsJunkTrash, whose union also counts Duchy/Province and cheap
+		// <=$2 non-Victory cards): only the cards below count toward the
+		// default amount, so expensive Victory cards are never junk here.
 		junkCount := 0
-		for id, count := range owner.Hand {
-			if count <= 0 || !IsCard(id) {
+		for _, id := range SortedHandIDs(owner) {
+			if !IsCard(id) {
 				continue
 			}
 			card := MustCard(id)
 			if id == "curse" || id == "estate" || id == "copper" ||
 				card.HasType(CardTypeRuins) || card.HasType(CardTypeShelter) ||
 				(card.HasType(CardTypeVictory) && card.Cost <= 2) {
-				junkCount += count
+				junkCount += owner.Hand[id]
 			}
 		}
 		defaultAmount := junkCount

@@ -154,6 +154,33 @@ func TestAlchemyUniversityGainsActionUpTo5(t *testing.T) {
 	}
 }
 
+// Documented deviation (docs/common-mechanics.md §3/§5): the canonical
+// ChooseGainUpToCost/GainUpToCost picker skips Debt-cost cards, whereas
+// the deleted alchemyGainActionUpTo only excluded Potion-cost cards —
+// Overlord ($0+Debt8, Action) was previously gainable by University via
+// BuyPriority. Now the priority pick is skipped and the fallback gains
+// the most expensive qualifying Action (Smithy here).
+func TestAlchemyUniversitySkipsDebtAction(t *testing.T) {
+	p, o, k := newTestPlayers()
+	for _, pile := range k.Supply {
+		pile.Count = 0
+	}
+	k.Supply["overlord"].Count = 10
+	k.Supply["smithy"].Count = 10
+	always := func(_ *Player, _ *Player, _ *Kingdom) bool { return true }
+	p.Priorities.BuyPriority = []CardCondition{{CardID: "overlord", Condition: always}}
+	MustCard("university").PlayAction(p, o, k)
+	if p.Actions != 2 {
+		t.Fatalf("expected +2 actions from University, got %d", p.Actions)
+	}
+	if p.Cards["overlord"] != 0 {
+		t.Fatalf("expected Debt-cost overlord to be skipped, cards=%v", p.Cards)
+	}
+	if p.Cards["smithy"] != 1 {
+		t.Fatalf("expected fallback gain of a smithy, cards=%v", p.Cards)
+	}
+}
+
 func TestAlchemyFamiliarGivesCurse(t *testing.T) {
 	p, o, k := newTestPlayers()
 	p.Hand = map[string]int{}

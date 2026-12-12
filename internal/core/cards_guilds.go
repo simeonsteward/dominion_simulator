@@ -1,7 +1,6 @@
 package core
 
 import (
-	"sort"
 	"strings"
 )
 
@@ -103,7 +102,7 @@ func registerGuildsCards() {
 				_ = owner.Gain(kingdom, gain, 1)
 			}
 		}
-	}, OverpayEffect: func(owner, _ *Player, kingdom *Kingdom, overpaid int) {
+	}, OverpayEffect: func(owner, opponent *Player, kingdom *Kingdom, overpaid int) {
 		// Wave-5: the overpay amount itself has no card-level
 		// ChooseAmount point — it is decided in PurchasePhase via
 		// OverpayCap (see header); this effect applies exactly per
@@ -112,11 +111,16 @@ func registerGuildsCards() {
 		// (the total overpaid, not per-$1). Buying Stonemason with no
 		// coins left over is not overpaying and gains nothing, so
 		// $0-cost Actions cannot be gained this way.
+		// Common sweep: ChooseGainExactCost (BuyPriority honoring
+		// Conditions, else alphabetical fallback) replaces the old
+		// guildsExactCostAction; approved deviations are the
+		// Condition-honoring and the potion/debt skip (see
+		// docs/common-mechanics.md §3).
 		if overpaid <= 0 {
 			return
 		}
 		for i := 0; i < 2; i++ {
-			if gain := guildsExactCostAction(owner, kingdom, overpaid); gain != "" {
+			if gain := ChooseGainExactCost(owner, opponent, kingdom, overpaid, true); gain != "" {
 				_ = owner.Gain(kingdom, gain, 1)
 			}
 		}
@@ -394,33 +398,6 @@ func registerGuildsCards() {
 			}
 		}
 	}})
-}
-
-// guildsExactCostAction returns a supply card costing exactly cost that is
-// an Action, preferring the owner's BuyPriority order. Deterministic
-// (alphabetical) fallback matches gainByExactCost's convention.
-func guildsExactCostAction(owner *Player, kingdom *Kingdom, cost int) string {
-	if owner != nil && owner.Priorities != nil {
-		for _, priority := range owner.Priorities.BuyPriority {
-			card := MustCard(priority.CardID)
-			pile := kingdom.Supply[priority.CardID]
-			if pile != nil && pile.Count > 0 && card.Cost == cost && card.HasType(CardTypeAction) {
-				return priority.CardID
-			}
-		}
-	}
-	candidates := make([]string, 0)
-	for cardID, pile := range kingdom.Supply {
-		card := MustCard(cardID)
-		if pile.Count > 0 && card.Cost == cost && card.HasType(CardTypeAction) {
-			candidates = append(candidates, cardID)
-		}
-	}
-	sort.Strings(candidates)
-	if len(candidates) == 0 {
-		return ""
-	}
-	return candidates[0]
 }
 
 // guildsDoctorNamedCard picks Doctor's named card heuristically: the first

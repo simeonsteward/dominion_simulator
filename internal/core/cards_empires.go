@@ -1011,17 +1011,6 @@ func empiresArchiveDuration(p *Player) {
 	}
 }
 
-// empiresRemoveDurationEntry removes the first occurrence of id from
-// p.DurationMat (DurationEffects own removing their own entry).
-func empiresRemoveDurationEntry(p *Player, id string) {
-	for i, entry := range p.DurationMat {
-		if entry == id {
-			p.DurationMat = append(p.DurationMat[:i], p.DurationMat[i+1:]...)
-			return
-		}
-	}
-}
-
 // empiresMoveZoneToHand moves one copy of cardID into p's hand from
 // p's discard pile (most recent copy) or, failing that, from p's deck
 // (topmost copy). Ownership (Cards) is unchanged. Used by Villa's
@@ -1320,7 +1309,15 @@ func registerEmpiresLandscapes() {
 			return
 		}
 		if trash != "" && owner.TrashCardFromHand(kingdom, trash, 1) {
-			empiresGainUpTo(owner, kingdom, 6, func(c *Card) bool { return c.HasType(CardTypeAction) })
+			// MAJOR-family sweep (docs/common-mechanics.md §3/§5): the deleted
+			// empiresGainUpTo had NO BuyPriority phase (highest-cost fallback
+			// only), so preserve exactly via a nil-owner choose + Gain
+			// (GainUpToCost with the real owner would gain the BuyPriority
+			// pick instead). Canonical eligibility is otherwise identical
+			// (cost cap, debt/potion skip, alphabetical ties).
+			if gain := ChooseGainUpToCost(nil, opponent, kingdom, 6, GainOptions{Accept: func(c *Card) bool { return c.HasType(CardTypeAction) }}); gain != "" {
+				_ = owner.Gain(kingdom, gain, 1)
+			}
 		}
 	}})
 
@@ -1377,7 +1374,13 @@ func registerEmpiresLandscapes() {
 		for i := 0; i < 2; i++ {
 			_ = owner.Gain(kingdom, "copper", 1)
 		}
-		empiresGainUpTo(owner, kingdom, 5, func(c *Card) bool { return !c.HasType(CardTypeVictory) })
+		// Same nil-owner choose + Gain preservation as Advance (see there):
+		// no BuyPriority phase, highest-cost non-Victory costing up to $5.
+		// (Opponent is unused: with a nil owner the priority phase that
+		// would consult it is skipped entirely.)
+		if gain := ChooseGainUpToCost(nil, nil, kingdom, 5, GainOptions{Accept: func(c *Card) bool { return !c.HasType(CardTypeVictory) }}); gain != "" {
+			_ = owner.Gain(kingdom, gain, 1)
+		}
 	}})
 
 	// Conquest, Event $6: Gain 2 Silvers. +1VP per Silver you've gained
@@ -1913,37 +1916,6 @@ func empiresTaxChosenPile(kingdom *Kingdom) string {
 	return best
 }
 
-// empiresGainUpTo gains the most expensive eligible supply card costing
-// up to maxCost Coin (ties by ID), where gaining never pays Debt/Potion
-// (debt/potion cards are skipped, matching chooseBuyUpToCost), and
-// accept additionally filters by type/use. Reports whether a card was
-// gained.
-func empiresGainUpTo(owner *Player, kingdom *Kingdom, maxCost int, accept func(*Card) bool) bool {
-	if owner == nil || kingdom == nil {
-		return false
-	}
-	best, bestCost := "", -1
-	for id, pile := range kingdom.Supply {
-		if pile == nil || pile.Count <= 0 || !IsCard(id) {
-			continue
-		}
-		card := MustCard(id)
-		if card.Cost > maxCost || card.DebtCost > 0 || card.PotionCost > 0 {
-			continue
-		}
-		if accept != nil && !accept(card) {
-			continue
-		}
-		if card.Cost > bestCost || (card.Cost == bestCost && id < best) {
-			best, bestCost = id, card.Cost
-		}
-	}
-	if best == "" {
-		return false
-	}
-	return owner.Gain(kingdom, best, 1)
-}
-
 // empiresActionToTrash picks the Action card for Advance to trash from
 // hand: trash-priority order first (when priorities are set), else the
 // lowest-cost Action (ties by ID).
@@ -1984,7 +1956,7 @@ func empiresActionToTrash(owner, opponent *Player, kingdom *Kingdom) string {
 // and discard into hand, trash every Curse/Victory/Copper copy (heuristic
 // choice), shuffle the rest into the deck, and draw 5.
 func empiresDonateResolve(owner *Player, kingdom *Kingdom) {
-	empiresRemoveDurationEntry(owner, "donate")
+	RemoveDurationEntry(owner, "donate")
 	for _, id := range owner.Deck {
 		owner.Hand[id]++
 	}

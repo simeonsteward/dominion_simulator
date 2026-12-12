@@ -25,7 +25,7 @@ import "sort"
 //     DurationMat; start-of-next-turn part in DurationEffect, which removes
 //     ONE copy of itself from DurationMat (Hireling/Champion never remove).
 //     Gear now uses the real SetAside zone (SetAsideFromHand in PlayAction,
-//     TakeFromSetAside loop in DurationEffect). Haunted Woods / Swamp Hag
+//     PopSetAside loop in DurationEffect). Haunted Woods / Swamp Hag
 //     opponent-buy triggers use WatchBuyEffect from DurationMat.
 //     Champion's per-original-Action +1 Action remains omitted (no
 //     ActionPhase hook). Caravan Guard's Reaction has no reaction hook.
@@ -207,7 +207,7 @@ func registerAdventuresCards() {
 		owner.DurationMat = append(owner.DurationMat, "amulet")
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
 		adventuresAmuletChoice(owner, opponent, kingdom)
-		owner.DurationMat = adventuresRemoveOneCopy(owner.DurationMat, "amulet")
+		RemoveDurationEntry(owner, "amulet")
 	}})
 
 	// Caravan Guard: +1 Card, +1 Action. At the start of your next turn,
@@ -220,7 +220,7 @@ func registerAdventuresCards() {
 		owner.DurationMat = append(owner.DurationMat, "caravan_guard")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 1
-		owner.DurationMat = adventuresRemoveOneCopy(owner.DurationMat, "caravan_guard")
+		RemoveDurationEntry(owner, "caravan_guard")
 	}})
 
 	// Dungeon: +1 Action. Now and at the start of your next turn: draw 2
@@ -232,7 +232,7 @@ func registerAdventuresCards() {
 		owner.DurationMat = append(owner.DurationMat, "dungeon")
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
 		adventuresDungeonEffect(owner, opponent, kingdom)
-		owner.DurationMat = adventuresRemoveOneCopy(owner.DurationMat, "dungeon")
+		RemoveDurationEntry(owner, "dungeon")
 	}})
 
 	// Gear: +2 Cards. Set aside up to 2 cards from your hand face down; at
@@ -242,7 +242,7 @@ func registerAdventuresCards() {
 	// chooseDiscardCard, so the bot sets aside what it would discard,
 	// keeping the rest for this turn), and appends to DurationMat.
 	// DurationEffect returns the set-aside cards to hand via a
-	// TakeFromSetAside loop, then removes one own DurationMat copy.
+	// PopSetAside loop, then removes one own DurationMat copy.
 	// Bound: SetAside is a single per-player zone with no per-Gear-copy
 	// partition, so with multiple Gears the first DurationEffect returns
 	// all set-aside cards; each mat entry is still removed in turn.
@@ -257,11 +257,16 @@ func registerAdventuresCards() {
 		owner.DurationMat = append(owner.DurationMat, "gear")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		for len(owner.SetAside) > 0 {
-			if !owner.TakeFromSetAside(owner.SetAside[0]) {
+			id, ok := PopSetAside(owner, nil)
+			if !ok {
 				break
 			}
+			if owner.Hand == nil {
+				owner.Hand = map[string]int{}
+			}
+			owner.Hand[id]++
 		}
-		owner.DurationMat = adventuresRemoveOneCopy(owner.DurationMat, "gear")
+		RemoveDurationEntry(owner, "gear")
 	}})
 
 	// Guide: +1 Card, +1 Action. Reserve: put on Tavern mat.
@@ -396,7 +401,7 @@ func registerAdventuresCards() {
 	//     to the non-actor opponent -- this path resolves with a nil
 	//     opponent and only the actor gains the <=$4 copy. The
 	//     opponent-copy resolution lives in the OnGainEffect path.
-	// The <=$4 pick is heuristic via adventuresGainUpTo (BuyPriority
+	// The <=$4 pick is heuristic via ChooseGainUpToCost (BuyPriority
 	// first). Gains made inside either hook have nested On*/Watch*
 	// firings suppressed by hookDepth, so a pick of Messenger itself
 	// does not recurse.
@@ -520,9 +525,7 @@ func registerAdventuresCards() {
 			}
 		}
 		if trashedCost >= 0 {
-			if gain := adventuresGainUpTo(owner, opponent, kingdom, trashedCost+1, false); gain != "" {
-				_ = owner.GainToHand(kingdom, gain, 1)
-			}
+			_ = GainUpToCost(owner, opponent, kingdom, trashedCost+1, GainOptions{}, GainToHandDest)
 		}
 		owner.TavernMat = adventuresRemoveOneCopy(owner.TavernMat, "transmogrify")
 	}})
@@ -566,7 +569,7 @@ func registerAdventuresCards() {
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Buys += 1
 		owner.CostReduction += 1
-		owner.DurationMat = adventuresRemoveOneCopy(owner.DurationMat, "bridge_troll")
+		RemoveDurationEntry(owner, "bridge_troll")
 	}})
 
 	// Distant Lands: put this on your Tavern mat (no other on-play effect;
@@ -639,7 +642,7 @@ func registerAdventuresCards() {
 		owner.DurationMat = append(owner.DurationMat, "haunted_woods")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(3)
-		owner.DurationMat = adventuresRemoveOneCopy(owner.DurationMat, "haunted_woods")
+		RemoveDurationEntry(owner, "haunted_woods")
 	}, WatchBuyEffect: func(owner, other *Player, kingdom *Kingdom, boughtID string) {
 		if owner == nil || other == nil || kingdom == nil || owner == other {
 			return
@@ -786,7 +789,7 @@ func registerAdventuresCards() {
 		owner.DurationMat = append(owner.DurationMat, "swamp_hag")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 3
-		owner.DurationMat = adventuresRemoveOneCopy(owner.DurationMat, "swamp_hag")
+		RemoveDurationEntry(owner, "swamp_hag")
 	}, WatchBuyEffect: func(owner, other *Player, kingdom *Kingdom, boughtID string) {
 		if owner == nil || other == nil || kingdom == nil || owner == other {
 			return
@@ -1038,9 +1041,7 @@ func registerAdventuresEvents() {
 		if kingdom == nil || adventuresHasTreasureInPlay(owner) {
 			return
 		}
-		if gain := adventuresGainUpTo(owner, opponent, kingdom, 4, false); gain != "" {
-			_ = owner.Gain(kingdom, gain, 1)
-		}
+		_ = GainUpToCost(owner, opponent, kingdom, 4, GainOptions{}, GainToDiscard)
 	}})
 
 	// Ball ($5): Take your -1 Coin token (OMITTED: no token state/fields).
@@ -1050,9 +1051,7 @@ func registerAdventuresEvents() {
 			return
 		}
 		for i := 0; i < 2; i++ {
-			if gain := adventuresGainUpTo(owner, opponent, kingdom, 4, false); gain != "" {
-				_ = owner.Gain(kingdom, gain, 1)
-			}
+			_ = GainUpToCost(owner, opponent, kingdom, 4, GainOptions{}, GainToDiscard)
 		}
 	}})
 
@@ -1284,9 +1283,7 @@ func registerAdventuresEvents() {
 		if kingdom == nil {
 			return
 		}
-		if gain := adventuresGainUpTo(owner, opponent, kingdom, 4, true); gain != "" {
-			_ = owner.Gain(kingdom, gain, 1)
-		}
+		_ = GainUpToCost(owner, opponent, kingdom, 4, GainOptions{ActionOnly: true}, GainToDiscard)
 	}})
 
 	// Training ($6): Move your +1 Coin token to an Action Supply pile.
@@ -1315,7 +1312,8 @@ func adventuresOnTavernMat(owner *Player, cardID string) bool {
 }
 
 // adventuresRemoveOneCopy removes the first occurrence of id from list
-// (used for one-copy-at-a-time DurationMat/TavernMat self-removal).
+// (used for one-copy-at-a-time TavernMat self-removal; DurationMat
+// entries are removed via RemoveDurationEntry).
 func adventuresRemoveOneCopy(list []string, id string) []string {
 	for i, x := range list {
 		if x == id {
@@ -1426,58 +1424,6 @@ func adventuresDungeonEffect(owner, opponent *Player, kingdom *Kingdom) {
 	}
 }
 
-// adventuresGainUpTo picks a supply card costing at most maxCost: the
-// owner's BuyPriority order first (pile non-empty, no potion/debt since
-// gaining is not buying, Action-only filter when actionOnly is set),
-// falling back to a deterministic scan (highest cost, alphabetical ties).
-func adventuresGainUpTo(owner, opponent *Player, kingdom *Kingdom, maxCost int, actionOnly bool) string {
-	if owner == nil || kingdom == nil {
-		return ""
-	}
-	if owner.Priorities != nil {
-		for _, priority := range owner.Priorities.BuyPriority {
-			if !IsCard(priority.CardID) {
-				continue
-			}
-			card := MustCard(priority.CardID)
-			pile := kingdom.Supply[priority.CardID]
-			if pile == nil || pile.Count <= 0 || card.Cost > maxCost || card.PotionCost > 0 || card.DebtCost > 0 {
-				continue
-			}
-			if actionOnly && !card.HasType(CardTypeAction) {
-				continue
-			}
-			if priority.Condition == nil || priority.Condition(owner, opponent, kingdom) {
-				return priority.CardID
-			}
-		}
-	}
-	ids := make([]string, 0, len(kingdom.Supply))
-	for id := range kingdom.Supply {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	best := ""
-	bestCost := -1
-	for _, id := range ids {
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 {
-			continue
-		}
-		card := MustCard(id)
-		if card.Cost > maxCost || card.PotionCost > 0 || card.DebtCost > 0 {
-			continue
-		}
-		if actionOnly && !card.HasType(CardTypeAction) {
-			continue
-		}
-		if card.Cost > bestCost {
-			best, bestCost = id, card.Cost
-		}
-	}
-	return best
-}
-
 func adventuresHasTreasureInPlay(owner *Player) bool {
 	for _, id := range owner.CardsInPlay {
 		if IsCard(id) && MustCard(id).HasType(CardTypeTreasure) {
@@ -1506,7 +1452,7 @@ func adventuresPickAttackInHand(owner *Player) string {
 }
 
 // adventuresMessengerResolve performs one Messenger resolution: actor
-// gains a card costing up to $4 (heuristic pick via adventuresGainUpTo)
+// gains a card costing up to $4 (heuristic pick via ChooseGainUpToCost)
 // and, when an opponent reference is available, that opponent gains a
 // copy of the same card. A nil opponent (the WatchGainEffect path,
 // whose signature carries only watcher + actor) resolves for the actor
@@ -1515,7 +1461,7 @@ func adventuresMessengerResolve(actor, opponent *Player, kingdom *Kingdom) {
 	if actor == nil || kingdom == nil {
 		return
 	}
-	gain := adventuresGainUpTo(actor, opponent, kingdom, 4, false)
+	gain := ChooseGainUpToCost(actor, opponent, kingdom, 4, GainOptions{})
 	if gain == "" {
 		return
 	}

@@ -12,13 +12,7 @@ func nocturnePresetDecks(k *Kingdom, boons, hexes []string) {
 }
 
 func nocturneInPlayCount(p *Player, id string) int {
-	n := 0
-	for _, x := range p.CardsInPlay {
-		if x == id {
-			n++
-		}
-	}
-	return n
+	return countInPlay(p, id)
 }
 
 func nocturneInDurationMat(p *Player, id string) bool {
@@ -556,5 +550,29 @@ func TestNocturneWerewolfModeOverrideForcesHex(t *testing.T) {
 	}
 	if len(o2.Deck) != 0 || len(k2.Hexes) != 1 {
 		t.Fatalf("werewolf default: expected no Hex dealt, oppDeck=%v hexes=%v", o2.Deck, k2.Hexes)
+	}
+}
+
+// Vampire gain-pick deviation lane (approved, docs/common-mechanics.md
+// §3): the old fallback-only gain picker did not skip Potion/Debt
+// cards, so with only University ($2+Potion) and Copper in supply a
+// Vampire gained University; the canonical ChooseGainUpToCost picker
+// (nil owner at this call site, preserving the no-priority shape)
+// skips Potion/Debt cards and gains Copper instead.
+func TestNocturneVampireGainSkipsPotionCard(t *testing.T) {
+	p, o, k := newTestPlayers()
+	nocturnePresetDecks(k, nil, nil)
+	k.Supply = map[string]*SupplyPile{
+		"university": {CardID: "university", Count: 10},
+		"copper":     {CardID: "copper", Count: 10},
+	}
+	p.Hand["vampire"] = 1
+	p.Cards["vampire"] = 1
+	MustCard("vampire").PlayAction(p, o, k)
+	if p.Cards["university"] != 0 {
+		t.Fatalf("expected Potion card skipped by canonical picker, university=%d", p.Cards["university"])
+	}
+	if p.Cards["copper"] != 1 {
+		t.Fatalf("expected Copper gained (highest eligible <=$5), copper=%d cards=%v", p.Cards["copper"], p.Cards)
 	}
 }

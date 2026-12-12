@@ -263,6 +263,29 @@ func TestRisingsunCraftsmanAndGoldMineDebt(t *testing.T) {
 	}
 }
 
+// MAJOR-deviation lane (docs/common-mechanics.md §3): the old
+// risingsunGainUpTo was priority-only — with no BuyPriority hit within
+// the cost limit it gained nothing. The common GainUpToCost picker it
+// was rewired onto falls back to the highest-cost card up to the limit.
+// Craftsman is one of its four former callers (with Tanuki, River
+// Shrine and Kintsugi), so pin the new fallback behaviour here: with
+// BuyPriority stripped and only Silver/Copper stocked, Craftsman
+// (+2 Debt, gain up to $5) must now gain a Silver instead of nothing.
+func TestRisingsunCraftsmanGainUpToFallbackDeviation(t *testing.T) {
+	p, o, k := newTestPlayers()
+	for id, pile := range k.Supply {
+		pile.Count = 0
+		if id == "silver" || id == "copper" {
+			pile.Count = 10
+		}
+	}
+	p.Priorities.BuyPriority = nil
+	MustCard("craftsman").PlayAction(p, o, k)
+	if p.Debt != 2 || p.Cards["silver"] != 1 {
+		t.Fatalf("craftsman fallback: debt=%d cards=%v, want 2 debt and a silver gained via the common-picker fallback", p.Debt, p.Cards)
+	}
+}
+
 func TestRisingsunChangeDebtGain(t *testing.T) {
 	p, o, k := newTestPlayers()
 	// Restrict supply so the most expensive coin card above Copper is Province.

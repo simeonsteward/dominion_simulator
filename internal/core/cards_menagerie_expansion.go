@@ -97,47 +97,6 @@ func menagerieChooseExileFromSupply(kingdom *Kingdom) string {
 	return ""
 }
 
-// menagerieGainUpToDifferent gains a differently-named card costing at most
-// maxCost, preferring the player's buy priorities (Displace).
-func menagerieGainUpToDifferent(owner, opponent *Player, kingdom *Kingdom, exclude string, maxCost int) bool {
-	for _, priority := range owner.Priorities.BuyPriority {
-		id := priority.CardID
-		if id == exclude {
-			continue
-		}
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 || MustCard(id).Cost > maxCost {
-			continue
-		}
-		if priority.Condition(owner, opponent, kingdom) {
-			if owner.Gain(kingdom, id, 1) {
-				return true
-			}
-			return false
-		}
-	}
-	if exclude != "silver" && maxCost >= MustCard("silver").Cost {
-		return owner.Gain(kingdom, "silver", 1)
-	}
-	return false
-}
-
-// menageriePopSetAside removes and returns the first SetAside entry
-// matching pred (nil pred matches any entry). Used by the SetAside
-// token remodels (Mastermind, Delay, Reap), which share the pool:
-// tokens are appended in play order and the matching DurationMat
-// entries fire in the same order at turn start, so first-match pops
-// consume tokens in the order they were created.
-func menageriePopSetAside(p *Player, pred func(string) bool) (string, bool) {
-	for i, id := range p.SetAside {
-		if pred == nil || pred(id) {
-			p.SetAside = append(p.SetAside[:i], p.SetAside[i+1:]...)
-			return id, true
-		}
-	}
-	return "", false
-}
-
 // menagerieExileGainedCard moves one copy of id that p just gained
 // into p's Exile (Gatekeeper). The WatchGain hook does not say which
 // zone the gain landed in, so the destination is inferred: newest
@@ -146,6 +105,13 @@ func menageriePopSetAside(p *Player, pred func(string) bool) (string, bool) {
 // the same ID sits in several zones the physical copy moved may not
 // be the gained one, but the Exile count and owned total (Cards)
 // come out the same as the printed effect.
+//
+// GENERIC-DEFERRED (docs/common-mechanics.md §2/§3): this is the
+// Exile-destination mirror of common.go's TopdeckGainedCard, NOT a
+// TopdeckGainedCard callsite — TopdeckGainedCard would put the card
+// on the deck, not on the Exile mat. Kept prefixed (with its exact
+// zone order, and no SetAside step) until a common
+// MoveGainedCardToExile lands.
 func menagerieExileGainedCard(p *Player, id string) bool {
 	for i := len(p.Discard) - 1; i >= 0; i-- {
 		if p.Discard[i] == id {
@@ -174,33 +140,6 @@ func menagerieExileGainedCard(p *Player, id string) bool {
 	return false
 }
 
-// menagerieRemoveDurationEntry removes one copy of id from p's
-// DurationMat (used by DurationEffects ending their own duration).
-func menagerieRemoveDurationEntry(p *Player, id string) {
-	for i, entry := range p.DurationMat {
-		if entry == id {
-			p.DurationMat = append(p.DurationMat[:i], p.DurationMat[i+1:]...)
-			return
-		}
-	}
-}
-
-// menageriePlayReactionFromHand plays one copy of a Reaction card from
-// defender's hand into defender's CardsInPlay and invokes its
-// PlayAction with (defender, attacker). It reports whether a copy was
-// played. Used only by the in-file attack-reaction approximation.
-func menageriePlayReactionFromHand(defender, attacker *Player, kingdom *Kingdom, id string) bool {
-	if defender == nil || defender.Hand[id] < 1 || !IsCard(id) {
-		return false
-	}
-	defender.Hand[id]--
-	defender.CardsInPlay = append(defender.CardsInPlay, id)
-	if fn := MustCard(id).PlayAction; fn != nil {
-		fn(defender, attacker, kingdom)
-	}
-	return true
-}
-
 // menagerieDefenderReactions is the in-file version of Menagerie's
 // defender Reactions. The engine has no defender-reaction window, so
 // this file's Attacks (Cardinal, Coven, Gatekeeper) call it BEFORE
@@ -218,7 +157,11 @@ func menageriePlayReactionFromHand(defender, attacker *Player, kingdom *Kingdom,
 // Wave-5 choice policy: each reaction is gated on the DEFENDER's
 // MayDo(card, attacker, kingdom, true) before a copy is played from
 // hand — the default (true) preserves the old always-take behaviour;
-// a MayPriority deny leaves the copy in hand.
+// a MayPriority deny leaves the copy in hand. Copies are played via
+// common.go's PlayCardFromHandFree (Hand--, append to CardsInPlay,
+// then PlayAction(defender, attacker)); it requires the Action type,
+// which all three reaction cards (black_cat, sheepdog,
+// village_green) satisfy.
 //
 // Sleigh cannot fire here (its reaction needs a just-gained card); it
 // is handled after Coven's Curse gain instead. Falconer (real: when
@@ -233,7 +176,7 @@ func menagerieDefenderReactions(attacker, defender *Player, kingdom *Kingdom) {
 		if !defender.MayDo("black_cat", attacker, kingdom, true) {
 			break
 		}
-		if !menageriePlayReactionFromHand(defender, attacker, kingdom, "black_cat") {
+		if !PlayCardFromHandFree(defender, attacker, kingdom, "black_cat") {
 			break
 		}
 	}
@@ -241,7 +184,7 @@ func menagerieDefenderReactions(attacker, defender *Player, kingdom *Kingdom) {
 		if !defender.MayDo("sheepdog", attacker, kingdom, true) {
 			break
 		}
-		if !menageriePlayReactionFromHand(defender, attacker, kingdom, "sheepdog") {
+		if !PlayCardFromHandFree(defender, attacker, kingdom, "sheepdog") {
 			break
 		}
 	}
@@ -249,7 +192,7 @@ func menagerieDefenderReactions(attacker, defender *Player, kingdom *Kingdom) {
 		if !defender.MayDo("village_green", attacker, kingdom, true) {
 			break
 		}
-		if !menageriePlayReactionFromHand(defender, attacker, kingdom, "village_green") {
+		if !PlayCardFromHandFree(defender, attacker, kingdom, "village_green") {
 			break
 		}
 	}
@@ -283,32 +226,6 @@ func menagerieChooseActionFromSupply(owner, opponent *Player, kingdom *Kingdom) 
 		}
 	}
 	return ""
-}
-
-// menagerieGainNonVictoryUpTo gains a non-Victory card costing at most
-// maxCost (Bargain), preferring buy priorities, then Silver.
-func menagerieGainNonVictoryUpTo(owner, opponent *Player, kingdom *Kingdom, maxCost int) bool {
-	if owner == nil || kingdom == nil {
-		return false
-	}
-	for _, priority := range owner.Priorities.BuyPriority {
-		id := priority.CardID
-		if !IsCard(id) {
-			continue
-		}
-		card := MustCard(id)
-		pile := kingdom.Supply[id]
-		if card.HasType(CardTypeVictory) || card.Cost > maxCost || pile == nil || pile.Count <= 0 {
-			continue
-		}
-		if priority.Condition(owner, opponent, kingdom) {
-			return owner.Gain(kingdom, id, 1)
-		}
-	}
-	if maxCost >= MustCard("silver").Cost {
-		return owner.Gain(kingdom, "silver", 1)
-	}
-	return false
 }
 
 // menagerieChooseActionInHand picks an Action in hand for Delay:
@@ -377,7 +294,7 @@ func registerMenagerieCards() {
 		owner.Draw(3)
 		owner.Buys += 1
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		menagerieRemoveDurationEntry(owner, "barge")
+		RemoveDurationEntry(owner, "barge")
 		owner.Draw(3)
 		owner.Buys += 1
 	}})
@@ -549,13 +466,18 @@ func registerMenagerieCards() {
 
 	// Displace $5 Action — "Exile a card from your hand. Gain a differently
 	// named card costing up to $2 more than it." Faithful; heuristic picks
-	// the usual discard choice to exile.
+	// the usual discard choice to exile. The gain goes through common.go's
+	// GainUpToCost with ExcludeID (BuyPriority first, then highest-cost
+	// fallback). Documented deviation (docs/common-mechanics.md §3): the
+	// old prefixed gain helper's fallback gained Silver only and did
+	// not skip Potion/Debt cards; the canonical picker falls back to the
+	// highest-cost eligible card and skips Potion/Debt cards.
 	RegisterCard(&Card{ID: "displace", Name: "Displace", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		cardID := chooseDiscardCard(owner, opponent, kingdom, false)
 		if cardID == "" || !owner.ExileFromHand(cardID) {
 			return
 		}
-		_ = menagerieGainUpToDifferent(owner, opponent, kingdom, cardID, MustCard(cardID).Cost+2)
+		_ = GainUpToCost(owner, opponent, kingdom, MustCard(cardID).Cost+2, GainOptions{ExcludeID: cardID}, GainToDiscard)
 	}})
 
 	// Falconer $5 Action-Reaction — "Gain a card to your hand costing
@@ -649,7 +571,7 @@ func registerMenagerieCards() {
 			return
 		}
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		menagerieRemoveDurationEntry(owner, "gatekeeper")
+		RemoveDurationEntry(owner, "gatekeeper")
 		owner.Coins += 3
 	}, WatchGainEffect: func(owner, other *Player, kingdom *Kingdom, gainedID string) {
 		if owner == nil || other == nil || other == owner || kingdom == nil || !IsCard(gainedID) {
@@ -899,8 +821,8 @@ func registerMenagerieCards() {
 			return
 		}
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
-		menagerieRemoveDurationEntry(owner, "mastermind")
-		id, ok := menageriePopSetAside(owner, func(x string) bool {
+		RemoveDurationEntry(owner, "mastermind")
+		id, ok := PopSetAside(owner, func(x string) bool {
 			return IsCard(x) && MustCard(x).HasType(CardTypeAction)
 		})
 		if !ok || !IsCard(id) {
@@ -1065,7 +987,7 @@ func registerMenagerieCards() {
 		owner.Draw(1)
 		owner.Actions += 2
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		menagerieRemoveDurationEntry(owner, "village_green")
+		RemoveDurationEntry(owner, "village_green")
 		owner.Draw(1)
 		owner.Actions += 2
 	}, OnDiscardEffect: func(owner, opponent *Player, kingdom *Kingdom) {
@@ -1345,9 +1267,16 @@ func registerMenagerieEvents() {
 	}})
 
 	// Bargain $4 — "Gain a non-Victory card costing up to $5. Each other
-	// player gains a Horse."
+	// player gains a Horse." The gain goes through common.go's
+	// GainUpToCost with a not-Victory Accept (BuyPriority first, then
+	// highest-cost fallback). Documented deviation
+	// (docs/common-mechanics.md §3): the old prefixed non-Victory gain
+	// helper's fallback gained Silver only and did not skip Potion/Debt cards
+	// (and panicked on unknown priority IDs); the canonical picker
+	// falls back to the highest-cost eligible non-Victory card, skips
+	// Potion/Debt cards, and skips unknown priority IDs.
 	RegisterCard(&Card{ID: "bargain", Name: "Bargain", Cost: 4, Types: cardTypes(CardTypeEvent), EventEffect: func(owner, opponent *Player, kingdom *Kingdom) {
-		_ = menagerieGainNonVictoryUpTo(owner, opponent, kingdom, 5)
+		_ = GainUpToCost(owner, opponent, kingdom, 5, GainOptions{Accept: func(c *Card) bool { return !c.HasType(CardTypeVictory) }}, GainToDiscard)
 		if opponent != nil {
 			menagerieGainHorses(opponent, kingdom, 1)
 		}
@@ -1383,7 +1312,7 @@ func registerMenagerieEvents() {
 	// it to CardsInPlay and plays it (no Action consumed, per FAQ).
 	// The shared SetAside pool also holds Mastermind/Reap tokens;
 	// first-match popping in mat/play order keeps the tokens aligned
-	// (see menageriePopSetAside). Heuristic always sets aside the
+	// (see PopSetAside). Heuristic always sets aside the
 	// chosen Action (menagerieChooseActionInHand).
 	RegisterCard(&Card{ID: "delay", Name: "Delay", Cost: 0, Types: cardTypes(CardTypeEvent), EventEffect: func(owner, opponent *Player, kingdom *Kingdom) {
 		chosen := menagerieChooseActionInHand(owner, opponent, kingdom)
@@ -1392,8 +1321,8 @@ func registerMenagerieEvents() {
 		}
 		owner.DurationMat = append(owner.DurationMat, "delay")
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
-		menagerieRemoveDurationEntry(owner, "delay")
-		id, ok := menageriePopSetAside(owner, func(x string) bool {
+		RemoveDurationEntry(owner, "delay")
+		id, ok := PopSetAside(owner, func(x string) bool {
 			return IsCard(x) && MustCard(x).HasType(CardTypeAction)
 		})
 		if !ok || !IsCard(id) {
@@ -1621,8 +1550,8 @@ func registerMenagerieEvents() {
 		owner.SetAside = append(owner.SetAside, "gold")
 		owner.DurationMat = append(owner.DurationMat, "reap")
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
-		menagerieRemoveDurationEntry(owner, "reap")
-		id, ok := menageriePopSetAside(owner, func(x string) bool { return x == "gold" })
+		RemoveDurationEntry(owner, "reap")
+		id, ok := PopSetAside(owner, func(x string) bool { return x == "gold" })
 		if !ok || !IsCard(id) {
 			return
 		}

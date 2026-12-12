@@ -195,17 +195,12 @@ func registerSeasideCards() {
 		cardID := chooseDiscardCard(owner, opponent, kingdom, false)
 		if cardID == "haven" {
 			cardID = ""
-			handIDs := make([]string, 0, len(owner.Hand))
-			for id, n := range owner.Hand {
-				if n > 0 && id != "haven" {
-					handIDs = append(handIDs, id)
-				}
-			}
 			// Deterministic fallback (alphabetically first other
 			// card) when the heuristic chose the Haven copy itself.
-			for _, id := range handIDs {
-				if cardID == "" || id < cardID {
+			for _, id := range SortedHandIDs(owner) {
+				if id != "haven" {
 					cardID = id
+					break
 				}
 			}
 		}
@@ -219,12 +214,7 @@ func registerSeasideCards() {
 		if len(owner.SetAside) > 0 {
 			_ = owner.TakeFromSetAside(owner.SetAside[0])
 		}
-		for i, id := range owner.DurationMat {
-			if id == "haven" {
-				owner.DurationMat = append(owner.DurationMat[:i], owner.DurationMat[i+1:]...)
-				break
-			}
-		}
+		RemoveDurationEntry(owner, "haven")
 	}})
 	RegisterCard(&Card{ID: "navigator", Name: "Navigator", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins += 2

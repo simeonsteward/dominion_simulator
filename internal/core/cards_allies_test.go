@@ -55,6 +55,96 @@ func TestAlliesHerbGathererPlaysTreasureFromDiscard(t *testing.T) {
 	require.Contains(t, p.Discard, "copper")
 }
 
+// Common-sweep lanes (docs/common-mechanics.md §3/§5): Courier's
+// discard play now goes through PlayCardFromDiscardFree. The deck top
+// (Estate) is discarded, then the Gold already in discard is played.
+func TestAlliesCourierPlaysTreasureFromDiscard(t *testing.T) {
+	p, o, k := newTestPlayers()
+	p.Deck = []string{"estate"}
+	p.Discard = []string{"gold"}
+	p.Cards["gold"] = 1
+	p.Cards["estate"] = 1
+	MustCard("courier").PlayAction(p, o, k)
+	require.Equal(t, 4, p.Coins) // +1 Courier, +3 Gold played from discard
+	require.Contains(t, p.CardsInPlay, "gold")
+	require.NotContains(t, p.Discard, "gold")
+	require.Contains(t, p.Discard, "estate")
+	require.Empty(t, p.Deck)
+}
+
+// Common-sweep lane: Specialist's Action lane now goes through
+// PlayCardFromHandFree (in-play append), then Specialist replays the
+// Action effect once more without appending again.
+func TestAlliesSpecialistActionLanePlaysFreeAndReplays(t *testing.T) {
+	p, o, k := newTestPlayers()
+	p.Hand = map[string]int{"smithy": 1}
+	p.Cards = map[string]int{"smithy": 1}
+	p.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper"}
+	MustCard("specialist").PlayAction(p, o, k)
+	require.Equal(t, 0, p.Hand["smithy"])
+	require.Equal(t, 1, countInPlay(p, "smithy"))
+	require.Equal(t, 6, totalInHand(p)) // 3 drawn by free play + 3 by replay
+}
+
+// Common-sweep lane (MAJOR, docs/common-mechanics.md §3/§5): Specialist's
+// hand-Treasure lane is NOT covered by Action-only PlayCardFromHandFree
+// and stays on the alliesPlayTreasureFromHandFree content wrapper: the
+// Treasure is played from hand, then a copy is gained.
+func TestAlliesSpecialistTreasureLanePlaysFreeWrapper(t *testing.T) {
+	p, o, k := newTestPlayers()
+	p.Hand = map[string]int{"silver": 1}
+	p.Cards = map[string]int{"silver": 1}
+	before := p.Cards["silver"]
+	MustCard("specialist").PlayAction(p, o, k)
+	require.Equal(t, 2, p.Coins) // Silver played for free via the wrapper
+	require.Contains(t, p.CardsInPlay, "silver")
+	require.Equal(t, 0, p.Hand["silver"])
+	require.Equal(t, before+1, p.Cards["silver"]) // copy gained afterwards
+}
+
+// Common-sweep lane: Elder's free hand-Action play now goes through
+// PlayCardFromHandFree.
+func TestAlliesElderPlaysHandActionFree(t *testing.T) {
+	p, o, k := newTestPlayers()
+	p.Hand = map[string]int{"elder": 1, "smithy": 1}
+	p.Cards = map[string]int{"elder": 1, "smithy": 1}
+	p.Deck = []string{"copper", "copper", "copper"}
+	MustCard("elder").PlayAction(p, o, k)
+	require.Equal(t, 2, p.Coins)
+	require.Equal(t, 0, p.Hand["smithy"])
+	require.Contains(t, p.CardsInPlay, "smithy")
+	require.Equal(t, 4, totalInHand(p)) // Elder left in hand + 3 drawn
+}
+
+// Common-sweep lanes: City-state's FavorEffect plays the last gained
+// Action via PlayCardFromHandFree when it is in hand, or via
+// PlayCardFromDiscardFree when it is in discard. Direct FavorEffect
+// calls bypass the engine's favor charge, so Favors=1 makes the
+// pre-spend count (+1 compensation) meet the printed cost of 2.
+func TestAlliesCityStatePlaysGainedActionFromHandOrDiscard(t *testing.T) {
+	p, o, k := newTestPlayers()
+	p.Favors = 1
+	p.GainedThisTurn = []string{"smithy"}
+	p.Hand = map[string]int{"smithy": 1}
+	p.Cards = map[string]int{"smithy": 1}
+	p.Deck = []string{"copper", "copper", "copper"}
+	MustCard("city_state").FavorEffect(p, o, k)
+	require.Contains(t, p.CardsInPlay, "smithy")
+	require.Equal(t, 0, p.Hand["smithy"])
+	require.Equal(t, 3, totalInHand(p))
+
+	p2, o2, k2 := newTestPlayers()
+	p2.Favors = 1
+	p2.GainedThisTurn = []string{"smithy"}
+	p2.Discard = []string{"smithy"}
+	p2.Cards = map[string]int{"smithy": 1}
+	p2.Deck = []string{"copper", "copper", "copper"}
+	MustCard("city_state").FavorEffect(p2, o2, k2)
+	require.Contains(t, p2.CardsInPlay, "smithy")
+	require.NotContains(t, p2.Discard, "smithy")
+	require.Equal(t, 3, totalInHand(p2))
+}
+
 // Village-like effect: Blacksmith (Townsfolk, $3) draws up to 6 cards.
 func TestAlliesBlacksmithDrawsToSix(t *testing.T) {
 	p, o, k := newTestPlayers()
@@ -149,8 +239,9 @@ func TestAlliesTerritoryOnGainGoldsPerEmptyPile(t *testing.T) {
 }
 
 // Merchant Camp / Tent: CleanupEffect puts the card on top of the deck
-// when discarded from play (direct CleanupEffect invocation; see
-// alliesTopdeckFromPlay for the full-cleanup snapshot caveat).
+// when discarded from play (direct CleanupEffect invocation; each
+// CleanupEffect now inlines RemoveOneFromPlay + a deck-top prepend —
+// see the Merchant Camp entry for the full-cleanup snapshot caveat).
 func TestAlliesCleanupTopdeckFromPlay(t *testing.T) {
 	for _, id := range []string{"merchant_camp", "tent", "student"} {
 		p, o, k := newTestPlayers()

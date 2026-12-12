@@ -1,6 +1,9 @@
 package core
 
-import "testing"
+import (
+	"math/rand"
+	"testing"
+)
 
 func TestGuildsCandlestickMakerCoffers(t *testing.T) {
 	p, o, k := newTestPlayers()
@@ -98,6 +101,58 @@ func TestGuildsStonemasonOverpayExactCostActions(t *testing.T) {
 	}
 	if total != 2 {
 		t.Fatalf("expected 2 cards gained from overpaying $2, got %d (%v)", total, p.Cards)
+	}
+}
+
+// Common sweep (docs/common-mechanics.md §3): Stonemason's overpay pick
+// now goes through ChooseGainExactCost instead of the deleted
+// guildsExactCostAction. Approved deviations pinned here: (1) potion-cost
+// cards are skipped in both phases (University, $2+Potion, is no longer
+// gainable via a $2 overpay), and (2) BuyPriority Conditions are honoured
+// (a never-condition priority no longer wins). The alphabetical fallback
+// shape is unchanged.
+func TestGuildsStonemasonOverpayExactCostApprovedDeviations(t *testing.T) {
+	kingdomWith := func(piles map[string]int) *Kingdom {
+		k := &Kingdom{
+			Supply:       map[string]*SupplyPile{},
+			Trash:        map[string]int{},
+			EmptyPilesTo: 3,
+		}
+		for id, n := range piles {
+			k.Supply[id] = &SupplyPile{CardID: id, Count: n}
+		}
+		return k
+	}
+	mkOwner := func(name string, buyPriority []CardCondition) *Player {
+		return NewPlayer(name, &PlayerPriorities{BuyPriority: buyPriority}, rand.New(rand.NewSource(1)))
+	}
+	opp := mkOwner("opp", nil)
+	card := MustCard("stonemason")
+
+	// Potion skip: University is the always-priority $2 Action, but its
+	// PotionCost makes it ineligible canonically, so the alphabetical
+	// $2-Action fallback (Chapel) is gained twice instead.
+	k := kingdomWith(map[string]int{"university": 10, "chapel": 10, "feast": 10, "smithy": 10})
+	p := mkOwner("p", []CardCondition{{CardID: "university", Condition: always()}})
+	card.OverpayEffect(p, opp, k, 2)
+	if p.Cards["university"] != 0 {
+		t.Fatalf("expected potion-cost university to be skipped on $2 overpay, cards=%v", p.Cards)
+	}
+	if p.Cards["chapel"] != 2 {
+		t.Fatalf("expected 2 chapels from alphabetical fallback on $2 overpay, cards=%v", p.Cards)
+	}
+
+	// Condition honoured: a never-condition Smithy priority used to win
+	// (Conditions were ignored); canonically it falls through to the
+	// alphabetical $4-Action fallback (Feast, before Smithy).
+	k2 := kingdomWith(map[string]int{"smithy": 10, "feast": 10})
+	p2 := mkOwner("p2", []CardCondition{{CardID: "smithy", Condition: neverCond()}})
+	card.OverpayEffect(p2, opp, k2, 4)
+	if p2.Cards["smithy"] != 0 {
+		t.Fatalf("expected never-condition smithy to be skipped on $4 overpay, cards=%v", p2.Cards)
+	}
+	if p2.Cards["feast"] != 2 {
+		t.Fatalf("expected 2 feasts from alphabetical fallback on $4 overpay, cards=%v", p2.Cards)
 	}
 }
 
