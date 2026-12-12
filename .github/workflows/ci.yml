@@ -12,14 +12,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Verify formatting
+          cache: false
+      - name: Verify modules (go.mod is tidy)
         run: |
-          UNFORMATTED=$(gofmt -l .)
+          go mod verify
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+      - name: Verify vendor is up to date
+        run: |
+          go mod vendor
+          git diff --exit-code vendor/
+      - name: Verify formatting (excluding vendor/)
+        run: |
+          UNFORMATTED=$(gofmt -l . 2>/dev/null | grep -v '^vendor/' || true)
           if [ -n "$UNFORMATTED" ]; then
             echo "$UNFORMATTED"
             exit 1
           fi
-      - name: Vet
-        run: go vet ./...
-      - name: Test
-        run: go test ./...
+      - name: Vet (vendored)
+        run: go vet -mod=vendor ./...
+      - name: Test (vendored)
+        run: go test -mod=vendor ./... -count=1
