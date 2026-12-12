@@ -127,150 +127,6 @@ func darkagesNonSupply(id string) bool {
 	return false
 }
 
-func darkagesSortedSupplyIDs(k *Kingdom) []string {
-	ids := make([]string, 0, len(k.Supply))
-	for id := range k.Supply {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
-}
-
-func darkagesSortedHandIDs(p *Player) []string {
-	ids := make([]string, 0, len(p.Hand))
-	for id, n := range p.Hand {
-		if n > 0 {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	return ids
-}
-
-func darkagesRemoveFromPlay(p *Player, id string) bool {
-	for i, cid := range p.CardsInPlay {
-		if cid == id {
-			p.CardsInPlay = append(p.CardsInPlay[:i], p.CardsInPlay[i+1:]...)
-			return true
-		}
-	}
-	return false
-}
-
-// darkagesPickUpToFallback picks the highest-cost supply card costing up to
-// maxCost (ties broken alphabetically for determinism), without consulting
-// buy-priority Conditions. Used as the fallback in darkagesPickUpTo and
-// directly by hooks that may receive a nil opponent (priority Conditions
-// may dereference opponent; see mechanics-hooks.md nil-opponent table).
-func darkagesPickUpToFallback(kingdom *Kingdom, maxCost int) string {
-	best := ""
-	bestCost := -1
-	for _, id := range darkagesSortedSupplyIDs(kingdom) {
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 || darkagesNonSupply(id) {
-			continue
-		}
-		card := MustCard(id)
-		if card.Cost > maxCost || card.PotionCost > 0 || card.DebtCost > 0 {
-			continue
-		}
-		if card.Cost > bestCost {
-			best, bestCost = id, card.Cost
-		}
-	}
-	return best
-}
-
-// darkagesPickUpTo picks a card to gain costing up to maxCost: the player's
-// buy priority first (as in Workshop-style cards), otherwise the highest-cost
-// pile available (ties broken alphabetically for determinism).
-func darkagesPickUpTo(owner, opponent *Player, kingdom *Kingdom, maxCost int) string {
-	if owner.Priorities != nil {
-		if id := owner.chooseBuyUpToCost(opponent, kingdom, maxCost, false); id != "" && !darkagesNonSupply(id) {
-			return id
-		}
-	}
-	return darkagesPickUpToFallback(kingdom, maxCost)
-}
-
-func darkagesGainUpTo(owner, opponent *Player, kingdom *Kingdom, maxCost int) bool {
-	id := darkagesPickUpTo(owner, opponent, kingdom, maxCost)
-	if id == "" {
-		return false
-	}
-	return owner.Gain(kingdom, id, 1)
-}
-
-func darkagesGainUpToTopDeck(owner, opponent *Player, kingdom *Kingdom, maxCost int) bool {
-	id := darkagesPickUpTo(owner, opponent, kingdom, maxCost)
-	if id == "" {
-		return false
-	}
-	return owner.GainToTopDeck(kingdom, id, 1)
-}
-
-func darkagesGainActionExact(owner *Player, kingdom *Kingdom, exactCost int) bool {
-	for _, id := range darkagesSortedSupplyIDs(kingdom) {
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 || darkagesNonSupply(id) {
-			continue
-		}
-		card := MustCard(id)
-		if card.HasType(CardTypeAction) && card.Cost == exactCost && card.PotionCost == 0 && card.DebtCost == 0 {
-			return owner.Gain(kingdom, id, 1)
-		}
-	}
-	return false
-}
-
-func darkagesGainVictoryUpTo(owner, opponent *Player, kingdom *Kingdom, maxCost int) bool {
-	best := ""
-	bestCost := -1
-	for _, id := range darkagesSortedSupplyIDs(kingdom) {
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 || darkagesNonSupply(id) || id == "curse" {
-			continue
-		}
-		card := MustCard(id)
-		if !card.HasType(CardTypeVictory) || card.Cost > maxCost || card.PotionCost > 0 || card.DebtCost > 0 {
-			continue
-		}
-		if card.Cost > bestCost {
-			best, bestCost = id, card.Cost
-		}
-	}
-	if best == "" {
-		return false
-	}
-	if owner.Gain(kingdom, best, 1) {
-		darkagesHovelAfterVictoryGain(owner, opponent, kingdom)
-		return true
-	}
-	return false
-}
-
-// darkagesGainAttack is Squire's on-trash trigger: gain an Attack-card from
-// the supply (cheapest first, deterministically). Mercenary is excluded as
-// non-supply, as printed.
-func darkagesGainAttack(owner *Player, kingdom *Kingdom) bool {
-	best := ""
-	bestCost := 1 << 30
-	for _, id := range darkagesSortedSupplyIDs(kingdom) {
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 || darkagesNonSupply(id) {
-			continue
-		}
-		card := MustCard(id)
-		if card.HasType(CardTypeAttack) && card.Cost < bestCost {
-			best, bestCost = id, card.Cost
-		}
-	}
-	if best == "" {
-		return false
-	}
-	return owner.Gain(kingdom, best, 1)
-}
-
 func darkagesGainRuins(owner *Player, kingdom *Kingdom, n int) int {
 	ids := []string{"survivors", "ruined_village", "ruined_market", "abandoned_mine", "ruined_library"}
 	gained := 0
@@ -307,24 +163,6 @@ func darkagesChooseTrash(owner, opponent *Player, kingdom *Kingdom) string {
 	return owner.chooseTrashFromHand(opponent, kingdom, true)
 }
 
-// darkagesIsLowValueTrash reports whether id is junk/low-value for the
-// bounded Forager trash: curse/estate/copper, any Ruins or Shelter, or
-// any card costing <=$2. Unknown IDs are not candidates (never panics).
-func darkagesIsLowValueTrash(id string) bool {
-	switch id {
-	case "curse", "estate", "copper":
-		return true
-	}
-	if !IsCard(id) {
-		return false
-	}
-	card := MustCard(id)
-	if card.HasType(CardTypeRuins) || card.HasType(CardTypeShelter) {
-		return true
-	}
-	return card.Cost <= 2
-}
-
 // darkagesChooseForagerTrash is Forager's bounded trash choice. Printed
 // Forager forces trashing a card from hand; the simulator instead only
 // trashes when a qualifying candidate exists, preferring the priority
@@ -344,8 +182,30 @@ func darkagesIsLowValueTrash(id string) bool {
 // Treasure but already qualifies under (a); Gold/Silver qualify only
 // when the strategy explicitly ranks them first.
 func darkagesChooseForagerTrash(owner, opponent *Player, kingdom *Kingdom) string {
+	// Exact low-value gate (the old darkagesIsLowValueTrash semantics):
+	// curse/estate/copper, any Ruins or Shelter, or any card costing
+	// <=$2. This is deliberately NOT the canonical IsJunkTrash union,
+	// which would also count expensive Victory cards (Duchy/Province/
+	// Gardens) — those must not become Forager trashes (see
+	// TestDarkAgesForagerBoundedTrash). Unknown IDs never qualify.
+	isLowValueTrash := func(id string) bool {
+		switch id {
+		case "curse", "estate", "copper":
+			return true
+		}
+		if !IsCard(id) {
+			return false
+		}
+		card := MustCard(id)
+		if card.Cost <= 2 {
+			return true
+		}
+		// Cost >$2: Ruins/Shelter still qualify (JunkRank<=1 without a
+		// plain Victory type); expensive Victory cards do not.
+		return JunkRank(id) <= 1 && (!card.HasType(CardTypeVictory) || card.HasType(CardTypeShelter))
+	}
 	if id := darkagesChooseTrash(owner, opponent, kingdom); id != "" {
-		if darkagesIsLowValueTrash(id) {
+		if isLowValueTrash(id) {
 			return id
 		}
 		if IsCard(id) && MustCard(id).HasType(CardTypeTreasure) && owner.TrashPickIsExplicit(id, opponent, kingdom) {
@@ -355,12 +215,12 @@ func darkagesChooseForagerTrash(owner, opponent *Player, kingdom *Kingdom) strin
 	best := ""
 	bestRank := 99
 	bestCost := 1 << 30
-	for _, id := range darkagesSortedHandIDs(owner) {
-		if !darkagesIsLowValueTrash(id) {
+	for _, id := range SortedHandIDs(owner) {
+		if !isLowValueTrash(id) {
 			continue
 		}
 		card := MustCard(id)
-		rank := darkagesJunkRank(id)
+		rank := JunkRank(id)
 		if rank < bestRank || (rank == bestRank && card.Cost < bestCost) {
 			best, bestRank, bestCost = id, rank, card.Cost
 		}
@@ -368,30 +228,27 @@ func darkagesChooseForagerTrash(owner, opponent *Player, kingdom *Kingdom) strin
 	return best
 }
 
-func darkagesJunkRank(id string) int {
-	if id == "curse" {
-		return 0
-	}
-	card := MustCard(id)
-	if card.HasType(CardTypeRuins) {
-		return 0
-	}
-	if card.HasType(CardTypeVictory) || card.HasType(CardTypeShelter) {
-		return 1
-	}
-	return 2
-}
-
-func darkagesIsJunk(id string) bool {
-	return darkagesJunkRank(id) <= 1
-}
-
-func darkagesDiscardJunkUpTo(owner *Player, n int) int {
+// darkagesDiscardUpTo discards up to n cards from hand, junk-first
+// (Dark-Ages-exact junk: JunkRank<=1 — Curse/Ruins/Victory/Shelter,
+// via the canonical JunkRank, NOT the IsJunkTrash union, which would
+// also discard Copper and cheap Actions first) and then, if n exceeds
+// the junk count, the remaining picks via chooseDiscardCard
+// (beneficial discard priorities with their existing fallbacks). It
+// returns the number actually discarded. With n == junk count it is
+// exactly junk-only discarding (the pre-Wave-5 Storeroom/Count
+// discard behaviour); the chooseDiscard phase only runs for
+// policy-chosen amounts above the junk count. Junk discards use the
+// public DiscardCardFromHand (nil opponent/kingdom hooks), as the old
+// darkagesDiscardJunkUpTo did — the canonical DiscardJunkUpTo differs
+// on both predicate and hook args, so DA-exact sites keep this loop.
+// chooseDiscardCard requires non-nil Priorities, so a nil-Priorities
+// player falls back to the first sorted hand card instead.
+func darkagesDiscardUpTo(owner, opponent *Player, kingdom *Kingdom, n int) int {
 	discarded := 0
 	for discarded < n {
 		found := ""
-		for _, id := range darkagesSortedHandIDs(owner) {
-			if darkagesIsJunk(id) {
+		for _, id := range SortedHandIDs(owner) {
+			if JunkRank(id) <= 1 {
 				found = id
 				break
 			}
@@ -401,37 +258,11 @@ func darkagesDiscardJunkUpTo(owner *Player, n int) int {
 		}
 		discarded++
 	}
-	return discarded
-}
-
-// darkagesJunkCountInHand counts junk copies (darkagesIsJunk) in hand.
-// Unknown IDs are skipped rather than panicking (they are not junk).
-func darkagesJunkCountInHand(owner *Player) int {
-	total := 0
-	for id, n := range owner.Hand {
-		if n > 0 && IsCard(id) && darkagesIsJunk(id) {
-			total += n
-		}
-	}
-	return total
-}
-
-// darkagesDiscardUpTo discards up to n cards from hand, junk-first
-// (darkagesDiscardJunkUpTo) and then, if n exceeds the junk count, the
-// remaining picks via chooseDiscardCard (beneficial discard priorities
-// with their existing fallbacks). It returns the number actually
-// discarded. With n == junk count it is exactly darkagesDiscardJunkUpTo
-// (the pre-Wave-5 Storeroom/Count discard behaviour); the chooseDiscard
-// phase only runs for policy-chosen amounts above the junk count.
-// chooseDiscardCard requires non-nil Priorities, so a nil-Priorities
-// player falls back to the first sorted hand card instead.
-func darkagesDiscardUpTo(owner, opponent *Player, kingdom *Kingdom, n int) int {
-	discarded := darkagesDiscardJunkUpTo(owner, n)
 	for discarded < n && totalInHand(owner) > 0 {
 		id := ""
 		if owner.Priorities != nil {
 			id = chooseDiscardCard(owner, opponent, kingdom, true)
-		} else if ids := darkagesSortedHandIDs(owner); len(ids) > 0 {
+		} else if ids := SortedHandIDs(owner); len(ids) > 0 {
 			id = ids[0]
 		}
 		if id == "" || !owner.DiscardCardFromHand(id, 1) {
@@ -448,7 +279,7 @@ func darkagesChooseActionToTrash(owner *Player, excludeID string) string {
 	best := ""
 	bestRank := 99
 	bestCost := 1 << 30
-	for _, id := range darkagesSortedHandIDs(owner) {
+	for _, id := range SortedHandIDs(owner) {
 		if id == excludeID {
 			continue
 		}
@@ -456,7 +287,7 @@ func darkagesChooseActionToTrash(owner *Player, excludeID string) string {
 		if !card.HasType(CardTypeAction) {
 			continue
 		}
-		rank := darkagesJunkRank(id)
+		rank := JunkRank(id)
 		if rank < bestRank || (rank == bestRank && card.Cost < bestCost) {
 			best, bestRank, bestCost = id, rank, card.Cost
 		}
@@ -471,12 +302,12 @@ func darkagesChooseNonRatsTrash(owner, opponent *Player, kingdom *Kingdom) strin
 	best := ""
 	bestRank := 99
 	bestCost := 1 << 30
-	for _, id := range darkagesSortedHandIDs(owner) {
+	for _, id := range SortedHandIDs(owner) {
 		if id == "rats" {
 			continue
 		}
 		card := MustCard(id)
-		rank := darkagesJunkRank(id)
+		rank := JunkRank(id)
 		if rank < bestRank || (rank == bestRank && card.Cost < bestCost) {
 			best, bestRank, bestCost = id, rank, card.Cost
 		}
@@ -488,12 +319,12 @@ func darkagesChooseNonTreasureTrash(owner *Player) string {
 	best := ""
 	bestRank := 99
 	bestCost := 1 << 30
-	for _, id := range darkagesSortedHandIDs(owner) {
+	for _, id := range SortedHandIDs(owner) {
 		card := MustCard(id)
 		if card.HasType(CardTypeTreasure) {
 			continue
 		}
-		rank := darkagesJunkRank(id)
+		rank := JunkRank(id)
 		if rank < bestRank || (rank == bestRank && card.Cost < bestCost) {
 			best, bestRank, bestCost = id, rank, card.Cost
 		}
@@ -536,7 +367,7 @@ func darkagesTrashPlayed(owner, opponent *Player, kingdom *Kingdom, id string) {
 	if kingdom != nil {
 		kingdom.AddTrash(id, 1)
 	}
-	darkagesRemoveFromPlay(owner, id)
+	RemoveOneFromPlay(owner, id)
 	darkagesAfterRecordedTrash(owner, opponent, kingdom, id)
 }
 
@@ -650,7 +481,7 @@ func darkagesUrchinMercenary(owner, opponent *Player, kingdom *Kingdom) {
 	if kingdom == nil || countInPlay(owner, "urchin") <= 0 {
 		return
 	}
-	darkagesRemoveFromPlay(owner, "urchin")
+	RemoveOneFromPlay(owner, "urchin")
 	if owner.Cards["urchin"] > 0 {
 		owner.Cards["urchin"]--
 	}
@@ -725,7 +556,7 @@ func darkagesHermitTrash(owner, opponent *Player, kingdom *Kingdom) bool {
 		if card.HasType(CardTypeTreasure) {
 			continue
 		}
-		rank := darkagesJunkRank(id)
+		rank := JunkRank(id)
 		if rank < bestRank || (rank == bestRank && card.Cost < bestCost) {
 			bestIdx, bestRank, bestCost, bestID = i, rank, card.Cost, id
 		}
@@ -818,11 +649,21 @@ func registerDarkAgesCards() {
 			}
 		}
 	}, OnTrashEffect: func(owner, opponent *Player, kingdom *Kingdom) {
-		// Printed: when you trash this, gain an Attack card.
+		// Printed: when you trash this, gain an Attack card (cheapest
+		// first, deterministically; Mercenary excluded as non-supply).
+		// Nil owner preserves the old no-priority cheapest-first shape
+		// via the canonical fallback; potion/debt Attacks are now
+		// skipped by the canonical picker (deviation, see
+		// docs/common-mechanics.md §2 darkagesGainAttack).
 		if kingdom == nil {
 			return
 		}
-		_ = darkagesGainAttack(owner, kingdom)
+		if id := ChooseGainUpToCost(nil, opponent, kingdom, 1<<30, GainOptions{
+			Cheapest: true,
+			Accept:   func(c *Card) bool { return !darkagesNonSupply(c.ID) && c.HasType(CardTypeAttack) },
+		}); id != "" {
+			_ = owner.Gain(kingdom, id, 1)
+		}
 	}})
 	RegisterCard(&Card{ID: "vagrant", Name: "Vagrant", Cost: 2, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
@@ -861,7 +702,7 @@ func registerDarkAgesCards() {
 	}})
 	RegisterCard(&Card{ID: "hermit", Name: "Hermit", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		_ = darkagesHermitTrash(owner, opponent, kingdom)
-		_ = darkagesGainUpTo(owner, opponent, kingdom, 3)
+		_ = GainUpToCost(owner, opponent, kingdom, 3, GainOptions{Accept: func(c *Card) bool { return !darkagesNonSupply(c.ID) }}, GainToDiscard)
 		// The Madman exchange is NOT done here: it runs in CleanupEffect
 		// below (Wave-3 cleanup order leaves BoughtThisTurn intact during
 		// CleanupEffects, so the printed check works in a real Turn).
@@ -878,7 +719,7 @@ func registerDarkAgesCards() {
 		// Trash this copy from play and gain a Madman. Removing it from
 		// the live CardsInPlay means cleanup's discard step (built from
 		// the live remainder) does not also discard this copy.
-		darkagesRemoveFromPlay(owner, "hermit")
+		RemoveOneFromPlay(owner, "hermit")
 		if owner.Cards["hermit"] > 0 {
 			owner.Cards["hermit"]--
 		}
@@ -929,8 +770,11 @@ func registerDarkAgesCards() {
 		// counts are ChooseAmount("storeroom", max=handSize,
 		// default=junk count in hand at that round), computed before
 		// that round's discard (junk = Curse/Victory/Ruins/Shelter via
-		// darkagesIsJunk, the old heuristic). With no AmountPriority
-		// entry each round discards exactly its junk count, as before.
+		// JunkRank<=1, the old heuristic — deliberately NOT the
+		// canonical JunkCountInHand union, which would also count
+		// Copper/cheap Actions and change these defaults). With no
+		// AmountPriority entry each round discards exactly its junk
+		// count, as before.
 		// SAME-KEY CAVEAT: Mode/Amount entries key only by card ID, so
 		// one AmountPriority entry for "storeroom" supplies the SAME
 		// amount to both ChooseAmount calls in a single play (each
@@ -941,9 +785,18 @@ func registerDarkAgesCards() {
 		// Discards are junk-first (darkagesDiscardUpTo); amounts above
 		// the junk count additionally discard via chooseDiscardCard.
 		owner.Buys += 1
-		amount := owner.ChooseAmount("storeroom", opponent, kingdom, totalInHand(owner), darkagesJunkCountInHand(owner))
+		junkCountInHand := func() int {
+			total := 0
+			for id, n := range owner.Hand {
+				if n > 0 && IsCard(id) && JunkRank(id) <= 1 {
+					total += n
+				}
+			}
+			return total
+		}
+		amount := owner.ChooseAmount("storeroom", opponent, kingdom, totalInHand(owner), junkCountInHand())
 		owner.Draw(darkagesDiscardUpTo(owner, opponent, kingdom, amount))
-		amount = owner.ChooseAmount("storeroom", opponent, kingdom, totalInHand(owner), darkagesJunkCountInHand(owner))
+		amount = owner.ChooseAmount("storeroom", opponent, kingdom, totalInHand(owner), junkCountInHand())
 		owner.Coins += darkagesDiscardUpTo(owner, opponent, kingdom, amount)
 	}})
 	RegisterCard(&Card{ID: "urchin", Name: "Urchin", Cost: 3, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
@@ -957,7 +810,7 @@ func registerDarkAgesCards() {
 	}})
 	// $4
 	RegisterCard(&Card{ID: "armory", Name: "Armory", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
-		_ = darkagesGainUpToTopDeck(owner, opponent, kingdom, 4)
+		_ = GainUpToCost(owner, opponent, kingdom, 4, GainOptions{Accept: func(c *Card) bool { return !darkagesNonSupply(c.ID) }}, GainToTopDeckDest)
 	}})
 	RegisterCard(&Card{ID: "death_cart", Name: "Death Cart", Cost: 4, Types: cardTypes(CardTypeAction, CardTypeLooter), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		// Printed: you may trash this or an Action from hand for +$5.
@@ -1052,7 +905,7 @@ func registerDarkAgesCards() {
 		// eligible Action in hand), not a mode/amount/may choice.
 		best := ""
 		bestCost := -1
-		for _, id := range darkagesSortedHandIDs(owner) {
+		for _, id := range SortedHandIDs(owner) {
 			if id == "procession" {
 				continue
 			}
@@ -1074,7 +927,12 @@ func registerDarkAgesCards() {
 			MustCard(best).PlayAction(owner, opponent, kingdom)
 		}
 		_ = darkagesTrashFromHand(owner, opponent, kingdom, best)
-		_ = darkagesGainActionExact(owner, kingdom, bestCost+1)
+		// Canonical exact picker: BuyPriority-first with no Dark-Ages
+		// non-supply exclusion (deviations from the old alphabetical,
+		// non-supply-excluding helper; see docs/common-mechanics.md §3).
+		if id := ChooseGainExactCost(owner, opponent, kingdom, bestCost+1, true); id != "" {
+			_ = owner.Gain(kingdom, id, 1)
+		}
 	}})
 	RegisterCard(&Card{ID: "rats", Name: "Rats", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Draw(1)
@@ -1135,7 +993,7 @@ func registerDarkAgesCards() {
 		// fall back to +1 Card +1 Action.
 		best := ""
 		bestCost := -1
-		for _, id := range darkagesSortedHandIDs(owner) {
+		for _, id := range SortedHandIDs(owner) {
 			if id == "band_of_misfits" {
 				continue
 			}
@@ -1165,10 +1023,12 @@ func registerDarkAgesCards() {
 			return
 		}
 		if opponent != nil {
-			_ = darkagesGainUpTo(owner, opponent, kingdom, 4)
+			_ = GainUpToCost(owner, opponent, kingdom, 4, GainOptions{Accept: func(c *Card) bool { return !darkagesNonSupply(c.ID) }}, GainToDiscard)
 			return
 		}
-		if id := darkagesPickUpToFallback(kingdom, 4); id != "" {
+		// Fallback-only (nil owner skips the priority phase entirely,
+		// preserving the old darkagesPickUpToFallback shape).
+		if id := ChooseGainUpToCost(nil, opponent, kingdom, 4, GainOptions{Accept: func(c *Card) bool { return !darkagesNonSupply(c.ID) }}); id != "" {
 			_ = owner.Gain(kingdom, id, 1)
 		}
 	}, PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
@@ -1239,7 +1099,32 @@ func registerDarkAgesCards() {
 		// ChooseMode, so it gets the peel too. "discard2" discards
 		// junk-first via darkagesDiscardUpTo, which is exactly the old
 		// discard-2-junk when junk>=2.
-		junkCount := darkagesJunkCountInHand(owner)
+		// Junk here is Dark-Ages-exact (JunkRank<=1), NOT the canonical
+		// JunkCountInHand/DiscardJunkUpTo union: Copper/cheap Actions
+		// must not count as junk for these defaults (see Storeroom).
+		junkCount := 0
+		for id, n := range owner.Hand {
+			if n > 0 && IsCard(id) && JunkRank(id) <= 1 {
+				junkCount += n
+			}
+		}
+		discardJunkUpTo := func(n int) int {
+			discarded := 0
+			for discarded < n {
+				found := ""
+				for _, id := range SortedHandIDs(owner) {
+					if JunkRank(id) <= 1 {
+						found = id
+						break
+					}
+				}
+				if found == "" || !owner.DiscardCardFromHand(found, 1) {
+					break
+				}
+				discarded++
+			}
+			return discarded
+		}
 		defaultFirst := "copper"
 		if junkCount >= 2 {
 			defaultFirst = "discard2"
@@ -1251,7 +1136,7 @@ func registerDarkAgesCards() {
 			_ = darkagesDiscardUpTo(owner, opponent, kingdom, 2)
 		case "topdeck":
 			if junkCount == 1 {
-				_ = darkagesDiscardJunkUpTo(owner, 1)
+				_ = discardJunkUpTo(1)
 			}
 			if id := chooseDiscardCard(owner, opponent, kingdom, true); id != "" {
 				_ = owner.TopDeckFromHand(id, 1)
@@ -1262,7 +1147,7 @@ func registerDarkAgesCards() {
 			_ = owner.Gain(kingdom, "copper", 1)
 		default:
 			// Legacy first-choice cascade (other vocabulary / unknown).
-			if discarded := darkagesDiscardJunkUpTo(owner, 2); discarded == 0 {
+			if discarded := discardJunkUpTo(2); discarded == 0 {
 				if totalInHand(owner) > 0 {
 					if id := chooseDiscardCard(owner, opponent, kingdom, true); id != "" {
 						_ = owner.TopDeckFromHand(id, 1)
@@ -1357,7 +1242,7 @@ func registerDarkAgesCards() {
 				} else if target.PlayTreasure != nil {
 					target.PlayTreasure(owner, 1)
 				}
-				darkagesRemoveFromPlay(owner, best)
+				RemoveOneFromPlay(owner, best)
 				if owner.Cards[best] > 0 {
 					owner.Cards[best]--
 				}
@@ -1412,7 +1297,7 @@ func registerDarkAgesCards() {
 		case "trash_gain":
 			if id := darkagesChooseActionToTrash(owner, "graverobber"); id != "" {
 				if darkagesTrashFromHand(owner, opponent, kingdom, id) {
-					_ = darkagesGainUpTo(owner, opponent, kingdom, MustCard(id).Cost+3)
+					_ = GainUpToCost(owner, opponent, kingdom, MustCard(id).Cost+3, GainOptions{Accept: func(c *Card) bool { return !darkagesNonSupply(c.ID) }}, GainToDiscard)
 				}
 			}
 		default:
@@ -1428,7 +1313,7 @@ func registerDarkAgesCards() {
 			}
 			if id := darkagesChooseActionToTrash(owner, "graverobber"); id != "" {
 				if darkagesTrashFromHand(owner, opponent, kingdom, id) {
-					_ = darkagesGainUpTo(owner, opponent, kingdom, MustCard(id).Cost+3)
+					_ = GainUpToCost(owner, opponent, kingdom, MustCard(id).Cost+3, GainOptions{Accept: func(c *Card) bool { return !darkagesNonSupply(c.ID) }}, GainToDiscard)
 				}
 			}
 		}
@@ -1504,7 +1389,18 @@ func registerDarkAgesCards() {
 		// Trashed from the deck: fire its OnTrashEffect hook (plus
 		// Market Square reaction helper) after the accounting above.
 		darkagesAfterRecordedTrash(owner, opponent, kingdom, found)
-		_ = darkagesGainVictoryUpTo(owner, opponent, kingdom, MustCard(found).Cost+3)
+		// Gain the highest-cost Victory up to $3 more (Curse and Dark
+		// Ages non-supply excluded), then the Hovel approximation.
+		// Nil owner preserves the old no-priority shape via the
+		// canonical fallback (identical pick; see
+		// docs/common-mechanics.md §2 darkagesGainVictoryUpTo).
+		if id := ChooseGainUpToCost(nil, opponent, kingdom, MustCard(found).Cost+3, GainOptions{
+			Accept: func(c *Card) bool {
+				return !darkagesNonSupply(c.ID) && c.ID != "curse" && c.HasType(CardTypeVictory)
+			},
+		}); id != "" && owner.Gain(kingdom, id, 1) {
+			darkagesHovelAfterVictoryGain(owner, opponent, kingdom)
+		}
 	}})
 	RegisterCard(&Card{ID: "rogue", Name: "Rogue", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Coins += 2
@@ -1552,7 +1448,7 @@ func registerDarkAgesCards() {
 		if id := darkagesChooseTrash(owner, opponent, kingdom); id != "" {
 			_ = darkagesTrashFromHand(owner, opponent, kingdom, id)
 		}
-		_ = darkagesGainUpTo(owner, opponent, kingdom, 5)
+		_ = GainUpToCost(owner, opponent, kingdom, 5, GainOptions{Accept: func(c *Card) bool { return !darkagesNonSupply(c.ID) }}, GainToDiscard)
 	}})
 	RegisterCard(&Card{ID: "hunting_grounds", Name: "Hunting Grounds", Cost: 6, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(4)
@@ -1581,7 +1477,7 @@ func registerDarkAgesCards() {
 		if pile := kingdom.Supply["madman"]; pile != nil {
 			pile.Count++
 		}
-		darkagesRemoveFromPlay(owner, "madman")
+		RemoveOneFromPlay(owner, "madman")
 		draw := totalInHand(owner) - 1 // exclude Madman itself, still in hand here
 		if draw > 0 {
 			owner.Draw(draw)
@@ -1669,7 +1565,7 @@ func registerDarkAgesCards() {
 		darkagesKnightAttack(owner, opponent, kingdom, "dame_molly")
 	}})
 	RegisterCard(&Card{ID: "dame_natalie", Name: "Dame Natalie", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeKnight), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
-		_ = darkagesGainUpTo(owner, opponent, kingdom, 3)
+		_ = GainUpToCost(owner, opponent, kingdom, 3, GainOptions{Accept: func(c *Card) bool { return !darkagesNonSupply(c.ID) }}, GainToDiscard)
 		darkagesKnightAttack(owner, opponent, kingdom, "dame_natalie")
 	}})
 	RegisterCard(&Card{ID: "dame_sylvia", Name: "Dame Sylvia", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeAttack, CardTypeKnight), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {

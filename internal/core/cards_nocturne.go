@@ -84,7 +84,7 @@ var nocturneBoonEffects = map[string]nocturneBoonEffect{
 		}
 		if targetID == "" {
 			bestCost := 1 << 30
-			for _, id := range nocturneSortedHandIDs(owner) {
+			for _, id := range SortedHandIDs(owner) {
 				c := MustCard(id)
 				if c.HasType(CardTypeTreasure) && c.Cost < bestCost {
 					targetID, bestCost = id, c.Cost
@@ -94,7 +94,7 @@ var nocturneBoonEffects = map[string]nocturneBoonEffect{
 		if targetID == "" || !owner.DiscardCardFromHand(targetID, 1) {
 			return
 		}
-		if id := nocturneChooseGainUpTo(owner, opponent, kingdom, 4, false); id != "" {
+		if id := ChooseGainUpToCost(owner, opponent, kingdom, 4, GainOptions{}); id != "" {
 			_ = owner.Gain(kingdom, id, 1)
 		}
 	},
@@ -284,7 +284,7 @@ var nocturneHexEffects = map[string]nocturneHexEffect{
 			return
 		}
 		bestID, bestCost := "", 1<<30
-		for _, id := range nocturneSortedHandIDs(target) {
+		for _, id := range SortedHandIDs(target) {
 			c := MustCard(id)
 			if (c.HasType(CardTypeAction) || c.HasType(CardTypeTreasure)) && c.Cost < bestCost {
 				bestID, bestCost = id, c.Cost
@@ -451,7 +451,7 @@ func nocturneChooseTrash(owner, opponent *Player, kingdom *Kingdom) string {
 			return pref
 		}
 	}
-	if ids := nocturneSortedHandIDs(owner); len(ids) > 0 {
+	if ids := SortedHandIDs(owner); len(ids) > 0 {
 		return ids[0]
 	}
 	return ""
@@ -475,16 +475,6 @@ func nocturneRevealTopDiscardUnwanted(owner *Player, n int) {
 	}
 }
 
-func nocturneCountInPlay(p *Player, cardID string) int {
-	n := 0
-	for _, id := range p.CardsInPlay {
-		if id == cardID {
-			n++
-		}
-	}
-	return n
-}
-
 // nocturnePlayUnplayedAction plays one Action from hand that is not already
 // in play (Conclave/Imp wording), skipping excludeID. It mirrors the
 // hand/in-play bookkeeping of PlayActionFromHand but ignores the Action
@@ -495,7 +485,7 @@ func nocturnePlayUnplayedAction(owner, opponent *Player, kingdom *Kingdom, exclu
 			return false
 		}
 		card := MustCard(id)
-		if !card.HasType(CardTypeAction) || nocturneCountInPlay(owner, id) > 0 || card.PlayAction == nil {
+		if !card.HasType(CardTypeAction) || countInPlay(owner, id) > 0 || card.PlayAction == nil {
 			return false
 		}
 		owner.Hand[id]--
@@ -523,18 +513,6 @@ func nocturnePlayUnplayedAction(owner, opponent *Player, kingdom *Kingdom, exclu
 		}
 	}
 	return false
-}
-
-// nocturneSortedHandIDs returns the distinct card IDs in hand, sorted.
-func nocturneSortedHandIDs(p *Player) []string {
-	ids := make([]string, 0, len(p.Hand))
-	for id, n := range p.Hand {
-		if n > 0 {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	return ids
 }
 
 func init() {
@@ -637,7 +615,7 @@ func registerNocturneCards() {
 	// the whole play (existing approximation).
 	RegisterCard(&Card{ID: "idol", Name: "Idol", Cost: 5, Types: cardTypes(CardTypeTreasure, CardTypeAttack, CardTypeFate), Coin: 2, PlayTreasureFull: func(owner, opponent *Player, kingdom *Kingdom, quantity int) {
 		owner.Coins += 2 * quantity
-		if (nocturneCountInPlay(owner, "idol")+quantity)%2 == 1 {
+		if (countInPlay(owner, "idol")+quantity)%2 == 1 {
 			nocturneBoon(owner, opponent, kingdom)
 		} else if opponent != nil && kingdom != nil && !AttackBlocked(opponent) {
 			_ = opponent.Gain(kingdom, "curse", 1)
@@ -714,7 +692,10 @@ func registerNocturneCards() {
 		if kingdom == nil {
 			return
 		}
-		if id := nocturneGainUpToID(kingdom, 5, false, "vampire"); id != "" {
+		// Nil owner: fallback-only pick (no BuyPriority phase), as before.
+		// Canonical picker also skips Potion/Debt cards (approved deviation:
+		// the old fallback-only picker did not).
+		if id := ChooseGainUpToCost(nil, nil, kingdom, 5, GainOptions{ExcludeID: "vampire"}); id != "" {
 			_ = owner.Gain(kingdom, id, 1)
 		}
 		if owner.Gain(kingdom, "bat", 1) && owner.Cards["vampire"] > 0 {
@@ -775,8 +756,8 @@ func registerNocturneCards() {
 	RegisterCard(&Card{ID: "cobbler", Name: "Cobbler", Cost: 5, Types: cardTypes(CardTypeNight, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.DurationMat = append(owner.DurationMat, "cobbler")
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
-		nocturneRemoveDurationMat(owner, "cobbler")
-		if id := nocturneChooseGainUpTo(owner, opponent, kingdom, 4, false); id != "" {
+		RemoveDurationEntry(owner, "cobbler")
+		if id := ChooseGainUpToCost(owner, opponent, kingdom, 4, GainOptions{}); id != "" {
 			_ = owner.GainToHand(kingdom, id, 1)
 		}
 	}})
@@ -824,7 +805,7 @@ func registerNocturneCards() {
 			}
 		}
 		if !remaining {
-			nocturneRemoveDurationMat(owner, "crypt")
+			RemoveDurationEntry(owner, "crypt")
 		}
 	}})
 
@@ -835,7 +816,7 @@ func registerNocturneCards() {
 	RegisterCard(&Card{ID: "den_of_sin", Name: "Den of Sin", Cost: 5, Types: cardTypes(CardTypeNight, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.DurationMat = append(owner.DurationMat, "den_of_sin")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		nocturneRemoveDurationMat(owner, "den_of_sin")
+		RemoveDurationEntry(owner, "den_of_sin")
 		owner.Draw(2)
 	}})
 
@@ -850,7 +831,7 @@ func registerNocturneCards() {
 		case n >= 2:
 			_ = owner.Gain(kingdom, "imp", 1)
 		case n == 1:
-			if id := nocturneChooseGainUpTo(owner, opponent, kingdom, 4, false); id != "" {
+			if id := ChooseGainUpToCost(owner, opponent, kingdom, 4, GainOptions{}); id != "" {
 				_ = owner.Gain(kingdom, id, 1)
 			}
 		default:
@@ -885,7 +866,7 @@ func registerNocturneCards() {
 	RegisterCard(&Card{ID: "ghost_town", Name: "Ghost Town", Cost: 3, Types: cardTypes(CardTypeNight, CardTypeDuration), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.DurationMat = append(owner.DurationMat, "ghost_town")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		nocturneRemoveDurationMat(owner, "ghost_town")
+		RemoveDurationEntry(owner, "ghost_town")
 		owner.Draw(1)
 		owner.Actions++
 	}})
@@ -903,7 +884,7 @@ func registerNocturneCards() {
 		owner.NextTurnCoins++
 		owner.DurationMat = append(owner.DurationMat, "guardian")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		nocturneRemoveDurationMat(owner, "guardian")
+		RemoveDurationEntry(owner, "guardian")
 	}})
 
 	// Monastery ($2, Night): for each card you've gained this turn, you may
@@ -941,7 +922,7 @@ func registerNocturneCards() {
 		}
 		_ = kingdom
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		nocturneRemoveDurationMat(owner, "raider")
+		RemoveDurationEntry(owner, "raider")
 		owner.Coins += 3
 	}})
 
@@ -1026,7 +1007,7 @@ func registerNocturneCards() {
 			return
 		}
 		bestID, bestCost := "", 1<<30
-		for _, id := range nocturneSortedHandIDs(owner) {
+		for _, id := range SortedHandIDs(owner) {
 			card := MustCard(id)
 			if card.HasType(CardTypeTreasure) && id != "cursed_gold" && card.Cost < bestCost {
 				bestID, bestCost = id, card.Cost
@@ -1062,7 +1043,7 @@ func registerNocturneCards() {
 			owner.DurationMat = append(owner.DurationMat, "secret_cave")
 		}
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		nocturneRemoveDurationMat(owner, "secret_cave")
+		RemoveDurationEntry(owner, "secret_cave")
 		owner.Coins += 3
 	}})
 
@@ -1072,7 +1053,7 @@ func registerNocturneCards() {
 	RegisterCard(&Card{ID: "shepherd", Name: "Shepherd", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, _ *Kingdom) {
 		owner.Actions++
 		victory := 0
-		for _, id := range nocturneSortedHandIDs(owner) {
+		for _, id := range SortedHandIDs(owner) {
 			if MustCard(id).HasType(CardTypeVictory) {
 				n := owner.Hand[id]
 				if owner.DiscardCardFromHand(id, n) {
@@ -1155,7 +1136,7 @@ func registerNocturneCards() {
 		if kingdom == nil {
 			return
 		}
-		for _, id := range nocturneSortedHandIDs(owner) {
+		for _, id := range SortedHandIDs(owner) {
 			if MustCard(id).HasType(CardTypeAction) {
 				if owner.DiscardCardFromHand(id, 1) {
 					_ = owner.Gain(kingdom, "ghost", 1)
@@ -1292,19 +1273,13 @@ func registerNocturneCards() {
 			owner.Discard = append(owner.Discard, id)
 		}
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
-		nocturneRemoveDurationMat(owner, "ghost")
-		found := -1
-		for i, id := range owner.SetAside {
-			if IsCard(id) && MustCard(id).HasType(CardTypeAction) {
-				found = i
-				break
-			}
-		}
-		if found < 0 {
+		RemoveDurationEntry(owner, "ghost")
+		id, ok := PopSetAside(owner, func(cand string) bool {
+			return IsCard(cand) && MustCard(cand).HasType(CardTypeAction)
+		})
+		if !ok {
 			return
 		}
-		id := owner.SetAside[found]
-		owner.SetAside = append(owner.SetAside[:found], owner.SetAside[found+1:]...)
 		owner.CardsInPlay = append(owner.CardsInPlay, id)
 		if fn := MustCard(id).PlayAction; fn != nil {
 			fn(owner, opponent, kingdom)
@@ -1331,7 +1306,10 @@ func registerNocturneCards() {
 		}
 		id := owner.chooseBuyUpToCost(opponent, kingdom, 6, false)
 		if id == "" {
-			id = nocturneGainUpToID(kingdom, 6, false, "")
+			// Nil owner: fallback-only pick (no BuyPriority phase), as before.
+			// Canonical picker also skips Potion/Debt cards (approved
+			// deviation: the old fallback-only picker did not).
+			id = ChooseGainUpToCost(nil, nil, kingdom, 6, GainOptions{})
 		}
 		if id != "" {
 			_ = owner.GainToHand(kingdom, id, 1)
@@ -1362,7 +1340,7 @@ func registerNocturneCards() {
 			return
 		}
 		bestID, bestCost := "", 1<<30
-		for _, id := range nocturneSortedHandIDs(owner) {
+		for _, id := range SortedHandIDs(owner) {
 			card := MustCard(id)
 			if card.HasType(CardTypeAction) && card.Cost < bestCost {
 				bestID, bestCost = id, card.Cost
@@ -1393,7 +1371,10 @@ func registerNocturneCards() {
 		}
 		gain := owner.chooseBuyUpToCost(opponent, kingdom, maxCost, false)
 		if gain == "" {
-			gain = nocturneGainUpToID(kingdom, maxCost, false, "")
+			// Nil owner: fallback-only pick (no BuyPriority phase), as before.
+			// Canonical picker also skips Potion/Debt cards (approved
+			// deviation: the old fallback-only picker did not).
+			gain = ChooseGainUpToCost(nil, nil, kingdom, maxCost, GainOptions{})
 		}
 		if gain != "" {
 			_ = owner.Gain(kingdom, gain, 1)

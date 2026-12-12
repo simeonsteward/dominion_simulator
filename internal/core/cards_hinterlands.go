@@ -34,12 +34,7 @@ func registerHinterlandsCards() {
 	// plays (Cleanup discards in-play cards each turn), and a grouped
 	// play of n copies yields 1 + 4*(n-1) when none are in play yet.
 	RegisterCard(&Card{ID: "fools_gold", Name: "Fool's Gold", Cost: 2, Types: cardTypes(CardTypeTreasure, CardTypeReaction), Coin: 1, PlayTreasure: func(owner *Player, quantity int) {
-		played := 0
-		for _, id := range owner.CardsInPlay {
-			if id == "fools_gold" {
-				played++
-			}
-		}
+		played := countInPlay(owner, "fools_gold")
 		if played > 0 {
 			owner.Coins += 4 * quantity
 		} else {

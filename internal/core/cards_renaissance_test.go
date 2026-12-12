@@ -672,6 +672,29 @@ func TestRenaissanceInnovationPlaysFirstActionGainedFree(t *testing.T) {
 	if inPlay != 1 || p.Cards["smithy"] != 2 {
 		t.Fatalf("expected second Smithy gained unplayed, inPlay=%v cards=%d", p.CardsInPlay, p.Cards["smithy"])
 	}
+	// Reserve wrap lane (docs/common-mechanics.md §3/§5): Innovation's
+	// free play in renaissancePlayGainedCardFree is PlayCardFromHandFree
+	// plus the explicit CallReserve("after_action") wrap, preserving
+	// the deleted helper's reserve firing — a Coin of the Realm on the
+	// Tavern mat is called (+2 Actions, leaves the mat) even though
+	// the play itself spent and needed no Action.
+	p2, _, k2 := newTestPlayers()
+	p2.Projects = []string{"innovation"}
+	p2.Actions = 0 // Buy-phase-like, as above
+	p2.TavernMat = []string{"coin_of_the_realm"}
+	p2.Deck = []string{"copper", "copper", "copper", "copper", "copper", "copper"}
+	if !p2.Gain(k2, "smithy", 1) {
+		t.Fatal("gain Smithy for reserve-wrap case failed")
+	}
+	inPlay = 0
+	for _, id := range p2.CardsInPlay {
+		if id == "smithy" {
+			inPlay++
+		}
+	}
+	if p2.Hand["copper"] != 3 || inPlay != 1 || p2.Actions != 2 || len(p2.TavernMat) != 0 {
+		t.Fatalf("expected Innovation reserve wrap to call Coin of the Realm (+2 Actions, mat empty), hand=%v inPlay=%v actions=%d tavernMat=%v", p2.Hand, p2.CardsInPlay, p2.Actions, p2.TavernMat)
+	}
 }
 
 func TestRenaissanceRoadNetworkDrawsOnOpponentVictoryGain(t *testing.T) {
@@ -758,11 +781,37 @@ func TestRenaissancePiazzaRevealsAndPlaysTopActionFree(t *testing.T) {
 	p.Deck = []string{"smithy", "copper", "copper", "copper", "copper"}
 	MustCard("piazza").TurnStartEffect(p, o, k)
 	// Wiki Piazza: reveal the top card; if it's an Action, play it.
-	// The play is free: Smithy draws 3 and the spent Action is
-	// refunded (Actions stays 1 — at turn start the engine path is
-	// PlayActionFromHand plus the documented refund).
+	// The play is free: Smithy draws 3 and no Action is spent
+	// (canonical PlayCardFromHandFree; the old helper spent then
+	// refunded one via PlayActionFromHand — same net count).
 	if p.Hand["copper"] != 3 || len(p.CardsInPlay) != 1 || p.CardsInPlay[0] != "smithy" || p.Actions != 1 {
-		t.Fatalf("expected free Smithy play (+3 Cards, Actions refunded), hand=%v inPlay=%v actions=%d", p.Hand, p.CardsInPlay, p.Actions)
+		t.Fatalf("expected free Smithy play (+3 Cards, no Action spent), hand=%v inPlay=%v actions=%d", p.Hand, p.CardsInPlay, p.Actions)
+	}
+	// Reserve wrap lane (docs/common-mechanics.md §3/§5): Piazza's
+	// explicit CallReserve("after_action") after PlayCardFromHandFree
+	// preserves the deleted renaissancePlayFromHandFree reserve
+	// firing — a Coin of the Realm on the Tavern mat is called
+	// (+2 Actions, leaves the mat) exactly once.
+	pr, orr, kr := newTestPlayers()
+	pr.Actions = 1
+	pr.TavernMat = []string{"coin_of_the_realm"}
+	pr.Deck = []string{"smithy", "copper", "copper", "copper", "copper"}
+	MustCard("piazza").TurnStartEffect(pr, orr, kr)
+	if pr.Hand["copper"] != 3 || len(pr.CardsInPlay) != 1 || pr.CardsInPlay[0] != "smithy" || pr.Actions != 3 || len(pr.TavernMat) != 0 {
+		t.Fatalf("expected reserve wrap to call Coin of the Realm once (+2 Actions, mat empty), hand=%v inPlay=%v actions=%d tavernMat=%v", pr.Hand, pr.CardsInPlay, pr.Actions, pr.TavernMat)
+	}
+	// Move-first ordering lane (APPROVED DEVIATION, §3/§5): canonical
+	// PlayCardFromHandFree appends to CardsInPlay BEFORE the effect,
+	// so Conspirator counts itself. With one Action already in play
+	// the old effect-before-move order saw 1 Action (no rider); the
+	// canonical order sees 2 and the rider pays (+$2, draw 1, +1 Action).
+	pc, oc, kc := newTestPlayers()
+	pc.Actions = 1
+	pc.CardsInPlay = []string{"smithy"}
+	pc.Deck = []string{"conspirator", "copper", "copper"}
+	MustCard("piazza").TurnStartEffect(pc, oc, kc)
+	if pc.Coins != 2 || pc.Hand["copper"] != 1 || pc.Actions != 2 || len(pc.CardsInPlay) != 2 || pc.CardsInPlay[1] != "conspirator" {
+		t.Fatalf("expected move-first Conspirator rider (+$2, draw, +1 Action), coins=%d hand=%v actions=%d inPlay=%v", pc.Coins, pc.Hand, pc.Actions, pc.CardsInPlay)
 	}
 	// A non-Action top card returns to the top, unplayed.
 	p2, o2, k2 := newTestPlayers()

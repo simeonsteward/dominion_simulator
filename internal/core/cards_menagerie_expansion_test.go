@@ -802,3 +802,152 @@ func TestMenagerieVillageGreenModeOverride(t *testing.T) {
 		t.Fatalf("DurationEffect must pay the deferred +1 Card/+2 Actions, actions=%d hand=%v", p.Actions, p.Hand)
 	}
 }
+
+// Common-sweep lanes. Displace now gains via common.go's GainUpToCost
+// with ExcludeID (formerly a prefixed helper). BuyPriority still wins
+// first and the exiled name is excluded in both phases; per
+// docs/common-mechanics.md §3 the fallback deviation is approved —
+// highest-cost eligible card instead of Silver-only, and Potion/Debt
+// cards are now skipped.
+func TestMenagerieDisplaceGainUpToDifferentViaCommon(t *testing.T) {
+	setSupply := func(k *Kingdom, piles map[string]int) {
+		k.Supply = map[string]*SupplyPile{}
+		for id, n := range piles {
+			k.Supply[id] = &SupplyPile{CardID: id, Count: n}
+		}
+	}
+
+	// Exiled Copper ($0): limit $2. Copper is excluded and Silver ($3)
+	// is over the limit, so the canonical fallback gains Estate ($2).
+	// The old Silver-only fallback would have gained nothing.
+	p, o, k := newTestPlayers()
+	setSupply(k, map[string]int{"copper": 10, "silver": 10, "estate": 10, "village": 10})
+	p.Hand["copper"] = 1
+	p.Cards["copper"] = 1
+	p.Priorities.BuyPriority = []CardCondition{
+		{CardID: "copper", Condition: always()},
+		{CardID: "silver", Condition: always()},
+	}
+	MustCard("displace").PlayAction(p, o, k)
+	if menagerieExileCount(p, "copper") != 1 {
+		t.Fatalf("expected exiled Copper, exile=%v", p.Exile)
+	}
+	if p.Cards["estate"] != 1 || countID(p.Discard, "estate") != 1 {
+		t.Fatalf("expected fallback Estate gained to discard, cards=%v discard=%v", p.Cards, p.Discard)
+	}
+	if p.Cards["copper"] != 1 || p.Cards["silver"] != 0 {
+		t.Fatalf("excluded Copper must not be re-gained and Silver is over the limit, cards=%v", p.Cards)
+	}
+
+	// Priority-first is preserved: Village ($3) is picked over the
+	// alphabetical fallback winner Silver (also $3) at limit $4.
+	p2, o2, k2 := newTestPlayers()
+	setSupply(k2, map[string]int{"estate": 10, "silver": 10, "village": 10, "gold": 10})
+	p2.Hand["estate"] = 1
+	p2.Cards["estate"] = 1
+	p2.Priorities.BuyPriority = []CardCondition{{CardID: "village", Condition: always()}}
+	MustCard("displace").PlayAction(p2, o2, k2)
+	if menagerieExileCount(p2, "estate") != 1 {
+		t.Fatalf("expected exiled Estate, exile=%v", p2.Exile)
+	}
+	if p2.Cards["village"] != 1 || p2.Cards["silver"] != 0 {
+		t.Fatalf("expected priority Village gained, cards=%v", p2.Cards)
+	}
+
+	// Potion deviation: University ($2 + Potion) is skipped in the
+	// priority phase (gaining is not buying), so the fallback Estate
+	// is gained instead. The old helper would have gained University.
+	p3, o3, k3 := newTestPlayers()
+	setSupply(k3, map[string]int{"copper": 10, "university": 10, "estate": 10})
+	p3.Hand["copper"] = 1
+	p3.Cards["copper"] = 1
+	p3.Priorities.BuyPriority = []CardCondition{{CardID: "university", Condition: always()}}
+	MustCard("displace").PlayAction(p3, o3, k3)
+	if p3.Cards["estate"] != 1 || p3.Cards["university"] != 0 {
+		t.Fatalf("expected Potion card skipped and Estate gained, cards=%v", p3.Cards)
+	}
+}
+
+// Common-sweep lanes. Bargain now gains via common.go's GainUpToCost
+// with a not-Victory Accept (formerly a prefixed helper). Priority
+// still wins first; per docs/common-mechanics.md §3 the fallback
+// deviation is approved — highest-cost eligible non-Victory instead
+// of Silver-only. The opponent-Horse half is unchanged.
+func TestMenagerieBargainGainNonVictoryViaCommon(t *testing.T) {
+	setSupply := func(k *Kingdom, piles map[string]int) {
+		k.Supply = map[string]*SupplyPile{}
+		for id, n := range piles {
+			k.Supply[id] = &SupplyPile{CardID: id, Count: n}
+		}
+	}
+	piles := map[string]int{"market": 10, "duke": 10, "silver": 10, "province": 10, "horse": 30}
+
+	// No priorities: fallback is the highest-cost non-Victory <=$5
+	// (Market $5; Duke $5 Victory is rejected by Accept, Province $8
+	// is over the limit). The old Silver-only fallback would have
+	// gained Silver.
+	p, o, k := newTestPlayers()
+	setSupply(k, piles)
+	p.Priorities.BuyPriority = nil
+	MustCard("bargain").EventEffect(p, o, k)
+	if p.Cards["market"] != 1 || countID(p.Discard, "market") != 1 {
+		t.Fatalf("expected Market gained to discard, cards=%v discard=%v", p.Cards, p.Discard)
+	}
+	if p.Cards["silver"] != 0 || p.Cards["duke"] != 0 {
+		t.Fatalf("Victory Accept / fallback deviation violated, cards=%v", p.Cards)
+	}
+	if o.Cards["horse"] != 1 {
+		t.Fatalf("expected opponent to gain a Horse, cards=%v", o.Cards)
+	}
+
+	// Priority-first is preserved: Silver beats the $5 fallback.
+	p2, o2, k2 := newTestPlayers()
+	setSupply(k2, piles)
+	p2.Priorities.BuyPriority = []CardCondition{{CardID: "silver", Condition: always()}}
+	MustCard("bargain").EventEffect(p2, o2, k2)
+	if p2.Cards["silver"] != 1 || p2.Cards["market"] != 0 {
+		t.Fatalf("expected priority Silver gained, cards=%v", p2.Cards)
+	}
+	if o2.Cards["horse"] != 1 {
+		t.Fatalf("expected opponent to gain a Horse, cards=%v", o2.Cards)
+	}
+}
+
+// Common-sweep lanes. Defender reactions now play via common.go's
+// PlayCardFromHandFree (black_cat lane is pinned by
+// TestMenagerieBlackCatReactionInsideCardinal above). Sheepdog and
+// Village Green are Actions, so the canonical Action requirement
+// holds; the MayDo default (allow) is unchanged.
+func TestMenagerieSheepdogAndVillageGreenReactionsInsideCardinal(t *testing.T) {
+	// Sheepdog: defender plays it from hand (+2 Cards), no Curse gain.
+	p, o, k := newTestPlayers()
+	o.Hand["sheepdog"] = 1
+	o.Cards["sheepdog"] = 1
+	o.Deck = []string{"copper", "silver", "gold", "estate"}
+	before := p.Cards["curse"]
+	MustCard("cardinal").PlayAction(p, o, k)
+	if o.Hand["sheepdog"] != 0 || countInPlay(o, "sheepdog") != 1 {
+		t.Fatalf("expected Sheepdog played from hand, hand=%v inPlay=%v", o.Hand, o.CardsInPlay)
+	}
+	if o.Hand["copper"] < 1 || o.Hand["silver"] < 1 {
+		t.Fatalf("expected defender to draw 2 from Sheepdog, hand=%v", o.Hand)
+	}
+	if p.Cards["curse"] != before {
+		t.Fatalf("expected no Curse from Sheepdog reaction, got %d curses", p.Cards["curse"]-before)
+	}
+
+	// Village Green: defender plays it from hand; with a small hand
+	// the default mode defers (+1 Card/+2 Actions next turn), so it
+	// lands on DurationMat instead of drawing now.
+	p2, o2, k2 := newTestPlayers()
+	o2.Hand["village_green"] = 1
+	o2.Cards["village_green"] = 1
+	o2.Deck = []string{"copper", "silver", "gold", "estate"}
+	MustCard("cardinal").PlayAction(p2, o2, k2)
+	if o2.Hand["village_green"] != 0 || countInPlay(o2, "village_green") != 1 {
+		t.Fatalf("expected Village Green played from hand, hand=%v inPlay=%v", o2.Hand, o2.CardsInPlay)
+	}
+	if countID(o2.DurationMat, "village_green") != 1 {
+		t.Fatalf("expected deferred Village Green on DurationMat, mat=%v", o2.DurationMat)
+	}
+}

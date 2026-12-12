@@ -192,7 +192,7 @@ func TestPlunderStowawayNextTurnAndReactionApprox(t *testing.T) {
 }
 
 // Maroon trashing a Jewelled Egg triggers the Egg's when-you-trash-it
-// clause via its OnTrashEffect (plunderTrashFromHand routes through
+// clause via its OnTrashEffect (the trash routes through
 // TrashCardFromHand): gain a Loot (to discard, per wiki Loot rules).
 // Maroon draws +2 Cards per type of the trashed card; Jewelled Egg
 // is a Treasure only, so +2 Cards.
@@ -244,6 +244,78 @@ func TestPlunderHammerFullGainsUpTo4(t *testing.T) {
 	}
 	if p.Cards["silver"] != 1 || k.Supply["silver"].Count != silverBefore-1 {
 		t.Fatalf("expected hammer to gain a $3 silver (cards=%d supply=%d)", p.Cards["silver"], k.Supply["silver"].Count)
+	}
+}
+
+func plunderTestKingdom(piles map[string]int) *Kingdom {
+	k := &Kingdom{
+		Supply:       map[string]*SupplyPile{},
+		Trash:        map[string]int{},
+		EmptyPilesTo: 3,
+	}
+	for id, n := range piles {
+		k.Supply[id] = &SupplyPile{CardID: id, Count: n}
+	}
+	return k
+}
+
+// MAJOR deviation lane (docs/common-mechanics.md §3): Hammer's gain pick
+// was priority-only via the deleted plunderChooseGainUpToCost;
+// ChooseGainUpToCost adds a highest-cost fallback when no BuyPriority
+// entry hits (Loot still excluded via Accept). With no priorities at
+// all, Hammer (gain up to $4) now gains the smithy instead of nothing.
+func TestPlunderHammerFallbackGainsWhenNoPriorityHit(t *testing.T) {
+	p, o, _ := newTestPlayers()
+	p.Priorities = &PlayerPriorities{}
+	k := plunderTestKingdom(map[string]int{"smithy": 10, "silver": 10, "copper": 10, "gold": 10})
+	MustCard("hammer").PlayTreasureFull(p, o, k, 1)
+	if p.Coins != 3 {
+		t.Fatalf("expected +3 coins from hammer, got %d", p.Coins)
+	}
+	if p.Cards["smithy"] != 1 {
+		t.Fatalf("expected fallback gain of smithy ($4), cards=%v", p.Cards)
+	}
+}
+
+// MAJOR deviation lane: Enlarge's gain pick (up to trashed cost+$2) now
+// falls back to the highest-cost eligible card. Trashing a Province
+// allows up to $10; Hammer is Loot ($7, within bound) but the Accept
+// predicate excludes Loot, so the fallback gains Gold ($6). The old
+// priority-only picker would have gained nothing.
+func TestPlunderEnlargeFallbackGainsWhenNoPriorityHit(t *testing.T) {
+	p, o, _ := newTestPlayers()
+	p.Priorities = &PlayerPriorities{}
+	p.Hand = map[string]int{"province": 1}
+	p.Cards = map[string]int{"province": 1}
+	k := plunderTestKingdom(map[string]int{"hammer": 10, "gold": 10, "silver": 10})
+	MustCard("enlarge").PlayAction(p, o, k)
+	if p.Cards["province"] != 0 || k.Trash["province"] != 1 {
+		t.Fatalf("expected province trashed, cards=%v trash=%v", p.Cards, k.Trash)
+	}
+	if p.Cards["gold"] != 1 || p.Cards["hammer"] != 0 {
+		t.Fatalf("expected fallback gold with Loot excluded, cards=%v", p.Cards)
+	}
+	if len(p.DurationMat) != 1 || p.DurationMat[0] != "enlarge" {
+		t.Fatalf("expected enlarge on DurationMat, got %v", p.DurationMat)
+	}
+}
+
+// MAJOR deviation lane: Spell Scroll's gain pick (up to $6 to hand) now
+// falls back to the highest-cost eligible card and plays it free. The
+// old priority-only picker would have gained nothing with no
+// BuyPriority hit.
+func TestPlunderSpellScrollFallbackGainsAndPlays(t *testing.T) {
+	p, o, _ := newTestPlayers()
+	p.Priorities = &PlayerPriorities{}
+	p.Hand = map[string]int{"spell_scroll": 1}
+	p.Cards = map[string]int{"spell_scroll": 1}
+	k := plunderTestKingdom(map[string]int{"gold": 10, "silver": 10, "copper": 10})
+	MustCard("spell_scroll").PlayTreasureFull(p, o, k, 1)
+	if p.Cards["spell_scroll"] != 0 || k.Trash["spell_scroll"] != 1 {
+		t.Fatalf("expected spell_scroll trashed, cards=%v trash=%v", p.Cards, k.Trash)
+	}
+	if p.Coins != 3 || p.Cards["gold"] != 1 || p.Hand["gold"] != 0 {
+		t.Fatalf("expected fallback gold gained to hand and played (+$3), coins=%d cards=%v hand=%v", p.Coins, p.Cards, p.Hand)
 	}
 }
 

@@ -110,18 +110,6 @@ func risingsunSingletonCount(p *Player, selfID string) int {
 	return n
 }
 
-// risingsunGainUpTo gains a card costing up to maxCost (coin) using the
-// player's buy priorities, following the existing gain-up-to precedent
-// (Workshop/Feast). Note: chooseBuyUpToCost skips potion/debt-cost cards,
-// so debt-cost cards cannot be gained this way (engine limitation).
-func risingsunGainUpTo(owner, opponent *Player, kingdom *Kingdom, maxCost int) bool {
-	id := owner.chooseBuyUpToCost(opponent, kingdom, maxCost, false)
-	if id == "" {
-		return false
-	}
-	return owner.Gain(kingdom, id, 1)
-}
-
 // risingsunGainMoreThanCoin gains a (non-debt, non-potion) card costing
 // strictly more coin than minCost, for Change. Deterministic choice:
 // highest coin cost available, ties broken alphabetically. Returns the
@@ -129,12 +117,7 @@ func risingsunGainUpTo(owner, opponent *Player, kingdom *Kingdom, maxCost int) b
 func risingsunGainMoreThanCoin(owner *Player, kingdom *Kingdom, minCost int) (string, bool) {
 	best := ""
 	bestCost := -1
-	ids := make([]string, 0, len(kingdom.Supply))
-	for id := range kingdom.Supply {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
+	for _, id := range SortedSupplyIDs(kingdom) {
 		pile := kingdom.Supply[id]
 		if pile == nil || pile.Count <= 0 {
 			continue
@@ -250,37 +233,9 @@ func risingsunRemoveOneFromSlice(zone *[]string, id string) bool {
 	return false
 }
 
-// risingsunTopDeckGained moves one just-gained copy of gainedID onto
-// the top of owner's deck (Progress: "When you gain a card, put it
-// onto your deck"). WatchGainEffect does not report the gain
-// destination, so zones are searched in the order the central gain
-// paths produce them: Discard (normal Gain), Hand (GainToHand),
-// already on top of the deck (GainToTopDeck: nothing to do), Exile
-// (GainToExile), SetAside. Cards ownership is unchanged (the copy is
-// already owned; only its zone changes).
-func risingsunTopDeckGained(owner *Player, gainedID string) {
-	if owner == nil || !IsCard(gainedID) {
-		return
-	}
-	if topDeckFromDiscard(owner, gainedID) {
-		return
-	}
-	if owner.Hand[gainedID] > 0 {
-		_ = owner.TopDeckFromHand(gainedID, 1)
-		return
-	}
-	if len(owner.Deck) > 0 && owner.Deck[0] == gainedID {
-		return // already on top of the deck
-	}
-	if risingsunRemoveOneFromSlice(&owner.Exile, gainedID) ||
-		risingsunRemoveOneFromSlice(&owner.SetAside, gainedID) {
-		owner.Deck = append([]string{gainedID}, owner.Deck...)
-	}
-}
-
 // risingsunSetAsideGained moves one just-gained copy of gainedID into
 // owner's SetAside zone (Rapid Expansion). Same zone-search heuristic
-// as risingsunTopDeckGained (WatchGainEffect passes no destination);
+// as TopdeckGainedCard (WatchGainEffect passes no destination);
 // Cards ownership is unchanged.
 func risingsunSetAsideGained(owner *Player, gainedID string) {
 	if owner == nil || !IsCard(gainedID) {
@@ -362,7 +317,7 @@ func risingsunPlaySetAsideAtTurnStart(owner, opponent *Player, kingdom *Kingdom)
 // made inside a watch hook (those gains still land, and their
 // OnGainEffect/watcher reactions are suppressed — a documented
 // deviation from the real chain's reactions). "Cheaper" compares
-// printed Coin cost only; choice follows risingsunGainCardWhere
+// printed Coin cost only; choice follows ChooseGainUpToCost
 // (BuyPriority, then most expensive), with owner passed as the
 // opponent placeholder because WatchGainEffect carries no opponent.
 // The loop terminates: each step's Coin cost strictly decreases.
@@ -376,10 +331,8 @@ func risingsunGrowthChain(owner *Player, kingdom *Kingdom, gainedID string) {
 		if !current.HasType(CardTypeTreasure) || current.Cost <= 0 {
 			return
 		}
-		next, ok := risingsunGainCardWhere(owner, owner, kingdom, current.Cost-1, func(*Card) bool {
-			return true
-		})
-		if !ok {
+		next := ChooseGainUpToCost(owner, owner, kingdom, current.Cost-1, GainOptions{})
+		if next == "" || !owner.Gain(kingdom, next, 1) {
 			return
 		}
 		currentID = next
@@ -427,12 +380,7 @@ func risingsunDivineWindSeed(k *Kingdom) int64 {
 			v >>= 8
 		}
 	}
-	supplyIDs := make([]string, 0, len(k.Supply))
-	for id := range k.Supply {
-		supplyIDs = append(supplyIDs, id)
-	}
-	sort.Strings(supplyIDs)
-	for _, id := range supplyIDs {
+	for _, id := range SortedSupplyIDs(k) {
 		mixString(id)
 		if pile := k.Supply[id]; pile != nil {
 			mixInt(pile.Count)
@@ -573,71 +521,6 @@ func risingsunDivineWind(k *Kingdom) {
 	}
 }
 
-// risingsunChooseCardWhere picks a supply card costing up to maxCost
-// (coin) matching where, without gaining it. Choice: the owner's
-// BuyPriority order first (condition must hold), then the most
-// expensive matching pile (ties alphabetical). Potion/Debt-cost cards
-// are skipped, matching "up to $X Coin" semantics (see
-// risingsunGainUpTo). Returns "" if nothing matches.
-func risingsunChooseCardWhere(owner, opponent *Player, kingdom *Kingdom, maxCost int, where func(*Card) bool) string {
-	if owner == nil || kingdom == nil {
-		return ""
-	}
-	if owner.Priorities != nil {
-		for _, priority := range owner.Priorities.BuyPriority {
-			id := priority.CardID
-			if !IsCard(id) {
-				continue
-			}
-			pile := kingdom.Supply[id]
-			if pile == nil || pile.Count <= 0 {
-				continue
-			}
-			card := MustCard(id)
-			if card.Cost > maxCost || card.PotionCost > 0 || card.DebtCost > 0 || !where(card) {
-				continue
-			}
-			if priority.Condition == nil || priority.Condition(owner, opponent, kingdom) {
-				return id
-			}
-		}
-	}
-	best := ""
-	bestCost := -1
-	ids := make([]string, 0, len(kingdom.Supply))
-	for id := range kingdom.Supply {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 {
-			continue
-		}
-		card := MustCard(id)
-		if card.Cost > maxCost || card.PotionCost > 0 || card.DebtCost > 0 || !where(card) {
-			continue
-		}
-		if card.Cost > bestCost {
-			bestCost = card.Cost
-			best = id
-		}
-	}
-	return best
-}
-
-// risingsunGainCardWhere is risingsunChooseCardWhere plus the gain.
-func risingsunGainCardWhere(owner, opponent *Player, kingdom *Kingdom, maxCost int, where func(*Card) bool) (string, bool) {
-	id := risingsunChooseCardWhere(owner, opponent, kingdom, maxCost, where)
-	if id == "" {
-		return "", false
-	}
-	if !owner.Gain(kingdom, id, 1) {
-		return "", false
-	}
-	return id, true
-}
-
 // risingsunGainActionToHand gains any Action card to the owner's hand
 // regardless of cost (Kind Emperor). Choice: ActionPlayPriority order
 // first, then the most expensive Action in supply (ties alphabetical).
@@ -772,13 +655,14 @@ func registerRisingsunCards() {
 
 	// Craftsman $3, Action. Real text: "+2 Debt. Gain a card costing up to
 	// $5." Faithful (debt taken even if no gain is possible); gain choice
-	// via buy priorities, and debt-cost cards are skipped by the engine
-	// helper (see risingsunGainUpTo) — on the wiki, "up to $5" also
-	// excludes costs containing Debt, so only the choice among coin cards
-	// is approximated.
+	// via GainUpToCost (BuyPriority, then highest-cost fallback — the
+	// common-picker deviation from the old priority-only helper; see
+	// docs/common-mechanics.md), and debt-cost cards are skipped — on
+	// the wiki, "up to $5" also excludes costs containing Debt, so only
+	// the choice among coin cards is approximated.
 	RegisterCard(&Card{ID: "craftsman", Name: "Craftsman", Cost: 3, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		owner.Debt += 2
-		_ = risingsunGainUpTo(owner, opponent, kingdom, 5)
+		_ = GainUpToCost(owner, opponent, kingdom, 5, GainOptions{}, GainToDiscard)
 	}})
 
 	// Daimyo $6 Debt, Action/Command. Real text: "+1 Card, +1 Action.
@@ -1027,7 +911,7 @@ func registerRisingsunCards() {
 		owner.AdvanceSun(opponent, kingdom, 1)
 		owner.TrashUpToNCardsInHand(opponent, kingdom, 2)
 		if len(owner.GainedThisTurn) == 0 {
-			_ = risingsunGainUpTo(owner, opponent, kingdom, 4)
+			_ = GainUpToCost(owner, opponent, kingdom, 4, GainOptions{}, GainToDiscard)
 		}
 	}})
 
@@ -1145,16 +1029,17 @@ func registerRisingsunCards() {
 	// Tanuki $5, Action/Shadow. Real text: "Trash a card from your hand.
 	// Gain a card costing up to $2 more than it. You can play this from
 	// your deck as if in your hand." Immediate effects faithful; gain
-	// choice via buy priorities. Deviation: engine chooseBuyUpToCost
-	// skips debt-cost cards, so the wiki corner case (trash an $8 Debt
-	// card, gain a Debt card costing up to $2 more in Coin) is not
-	// modelled. Deck play is handled by the engine (see header).
+	// choice via GainUpToCost (BuyPriority, then highest-cost fallback).
+	// Deviation: the common picker skips debt-cost cards, so the wiki
+	// corner case (trash an $8 Debt card, gain a Debt card costing up to
+	// $2 more in Coin) is not modelled. Deck play is handled by the
+	// engine (see header).
 	RegisterCard(&Card{ID: "tanuki", Name: "Tanuki", Cost: 5, Types: cardTypes(CardTypeAction, CardTypeShadow), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		trash := owner.chooseTrashFromHand(opponent, kingdom, true)
 		if trash == "" || !owner.TrashCardFromHand(kingdom, trash, 1) {
 			return
 		}
-		_ = risingsunGainUpTo(owner, opponent, kingdom, MustCard(trash).Cost+2)
+		_ = GainUpToCost(owner, opponent, kingdom, MustCard(trash).Cost+2, GainOptions{}, GainToDiscard)
 	}})
 
 	// Tea House $5, Action/Omen. Real text: "+1 [Sun], +1 Card, +1 Action,
@@ -1380,7 +1265,7 @@ func registerRisingsunPropheciesAndEvents() {
 
 	// Progress. Real text: "When you gain a card, put it onto your
 	// deck." Implemented via WatchGainEffect (owner == other ==
-	// actor; activation checked in-hook): risingsunTopDeckGained
+	// actor; activation checked in-hook): TopdeckGainedCard
 	// moves the just-gained copy onto the deck top from wherever the
 	// gain landed it (discard/hand/deck-top/exile/set-aside). This
 	// applies on any player's turn, as printed. Deviations:
@@ -1394,7 +1279,7 @@ func registerRisingsunPropheciesAndEvents() {
 		if !risingsunProphecyActivated(kingdom, "progress") {
 			return
 		}
-		risingsunTopDeckGained(other, gainedID)
+		_ = TopdeckGainedCard(other, gainedID)
 	}, ProphecyEffect: func(_, _ *Player, _ *Kingdom) {
 		// Ongoing rule, enforced in WatchGainEffect above.
 	}})
@@ -1471,14 +1356,14 @@ func registerRisingsunPropheciesAndEvents() {
 
 	// Amass $2, Event. Real text: "If you have no Action cards in
 	// play, gain an Action card costing up to $5." Choice via
-	// risingsunGainCardWhere (BuyPriority, then most expensive).
+	// GainUpToCost (BuyPriority, then most expensive).
 	RegisterCard(&Card{ID: "amass", Name: "Amass", Cost: 2, Types: cardTypes(CardTypeEvent), EventEffect: func(owner, opponent *Player, kingdom *Kingdom) {
 		if risingsunCountActionsInPlay(owner) > 0 {
 			return
 		}
-		_, _ = risingsunGainCardWhere(owner, opponent, kingdom, 5, func(c *Card) bool {
+		_ = GainUpToCost(owner, opponent, kingdom, 5, GainOptions{Accept: func(c *Card) bool {
 			return c.HasType(CardTypeAction)
-		})
+		}}, GainToDiscard)
 	}})
 
 	// Asceticism $2, Event. Real text: "Pay any amount of Coin to
@@ -1517,9 +1402,9 @@ func registerRisingsunPropheciesAndEvents() {
 		owner.Debt += 8
 		owner.Actions++
 		owner.Buys++
-		id := risingsunChooseCardWhere(owner, opponent, kingdom, 4, func(c *Card) bool {
+		id := ChooseGainUpToCost(owner, opponent, kingdom, 4, GainOptions{Accept: func(c *Card) bool {
 			return c.HasType(CardTypeAction) && !c.HasType(CardTypeAttack)
-		})
+		}})
 		if id == "" || !owner.GainToHand(kingdom, id, 1) {
 			return
 		}
@@ -1529,12 +1414,13 @@ func registerRisingsunPropheciesAndEvents() {
 	// Credit $2, Event. Real text: "Gain an Action or Treasure
 	// costing up to $8. +Debt equal to its cost." Debt-cost and
 	// Potion-cost cards cannot be gained ("up to $8 Coin" excludes
-	// them, and the helper skips them). Debt is taken only on a
+	// them, and the common picker skips them). Debt is taken only on a
 	// successful gain, equal to the gained card's coin cost.
 	RegisterCard(&Card{ID: "credit", Name: "Credit", Cost: 2, Types: cardTypes(CardTypeEvent), EventEffect: func(owner, opponent *Player, kingdom *Kingdom) {
-		if id, ok := risingsunGainCardWhere(owner, opponent, kingdom, 8, func(c *Card) bool {
+		id := ChooseGainUpToCost(owner, opponent, kingdom, 8, GainOptions{Accept: func(c *Card) bool {
 			return c.HasType(CardTypeAction) || c.HasType(CardTypeTreasure)
-		}); ok {
+		}})
+		if id != "" && owner.Gain(kingdom, id, 1) {
 			owner.Debt += MustCard(id).Cost
 		}
 	}})
@@ -1584,7 +1470,7 @@ func registerRisingsunPropheciesAndEvents() {
 	// more than the trashed card." The engine keeps no gained-this-
 	// game history, so the Gold condition is approximated as owning a
 	// Gold or having gained one this turn. Trash choice via beneficial
-	// priorities; gain via risingsunGainUpTo (debt cards skipped).
+	// priorities; gain via GainUpToCost (debt cards skipped).
 	RegisterCard(&Card{ID: "kintsugi", Name: "Kintsugi", Cost: 3, Types: cardTypes(CardTypeEvent), EventEffect: func(owner, opponent *Player, kingdom *Kingdom) {
 		id := owner.chooseTrashFromHand(opponent, kingdom, true)
 		if id == "" || !owner.TrashCardFromHand(kingdom, id, 1) {
@@ -1593,7 +1479,7 @@ func registerRisingsunPropheciesAndEvents() {
 		if owner.Cards["gold"] <= 0 && !risingsunHasGainedThisTurn(owner, "gold") {
 			return
 		}
-		_ = risingsunGainUpTo(owner, opponent, kingdom, MustCard(id).Cost+2)
+		_ = GainUpToCost(owner, opponent, kingdom, MustCard(id).Cost+2, GainOptions{}, GainToDiscard)
 	}})
 
 	// Practice $3, Event. Real text: "You may play an Action card

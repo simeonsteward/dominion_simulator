@@ -137,6 +137,65 @@ func TestChapelTrashesNothingWithoutJunk(t *testing.T) {
 	}
 }
 
+func TestChapelJunkDefaultExcludesExpensiveVictoryAndCheapActions(t *testing.T) {
+	// Pins the Victory<=$2-scoped Chapel junk predicate: Duchy/Province
+	// (Victory over $2) and Pawn ($2 Action) are junk under the common
+	// IsJunkTrash union but must NOT count toward Chapel's default
+	// amount, so a hand with only those (+Silver) trashes nothing.
+	p, o, k := newTestPlayers()
+	for _, id := range []string{"duchy", "province", "pawn", "silver"} {
+		p.Hand[id] = 1
+		p.Cards[id] = 1
+	}
+	MustCard("chapel").PlayAction(p, o, k)
+	for _, id := range []string{"duchy", "province", "pawn", "silver"} {
+		if p.Hand[id] != 1 || k.Trash[id] != 0 {
+			t.Fatalf("%s must survive chapel default: hand=%v trash=%v", id, p.Hand, k.Trash)
+		}
+	}
+	if len(k.Trash) != 0 {
+		t.Fatalf("chapel must trash nothing here, trash=%v", k.Trash)
+	}
+}
+
+func TestWorkshopPriorityOnlyNoFallbackGain(t *testing.T) {
+	// Pins the preserved chooseBuyUpToCost semantics (priority-only):
+	// with BuyPriority containing only Province ($8 > Workshop's $4
+	// limit) Workshop gains nothing, even though Silver ($3) is in
+	// supply. The canonical ChooseGainUpToCost fallback would gain
+	// Silver here; that deviation is not approved for this sweep.
+	p, o, k := newTestPlayers()
+	if k.Supply["silver"] == nil || k.Supply["silver"].Count <= 0 {
+		t.Fatal("test setup: silver pile must be non-empty")
+	}
+	p.Priorities.BuyPriority = []CardCondition{{CardID: "province", Condition: always()}}
+	MustCard("workshop").PlayAction(p, o, k)
+	if p.Cards["silver"] != 0 || countID(p.Discard, "silver") != 0 || len(k.Trash) != 0 {
+		t.Fatalf("workshop must not fall back to silver: cards=%v discard=%v trash=%v", p.Cards, p.Discard, k.Trash)
+	}
+	if len(p.Discard) != 0 {
+		t.Fatalf("workshop must gain nothing here, discard=%v", p.Discard)
+	}
+}
+
+func TestPoacherDiscardsPerEmptyPile(t *testing.T) {
+	// emptyPileCount rewire pin: exactly the silver and gold piles are
+	// empty, so Poacher discards 2 cards (after drawing 1 Copper).
+	p, o, k := newTestPlayers()
+	k.Supply["silver"].Count = 0
+	k.Supply["gold"].Count = 0
+	p.Hand["copper"] = 3
+	p.Cards["copper"] = 3
+	p.Deck = []string{"copper"}
+	MustCard("poacher").PlayAction(p, o, k)
+	if p.Coins != 1 || p.Actions != 1 {
+		t.Fatalf("poacher bonuses wrong: coins=%d actions=%d", p.Coins, p.Actions)
+	}
+	if totalInHand(p) != 2 || countID(p.Discard, "copper") != 2 {
+		t.Fatalf("poacher must discard exactly 2 (empty piles): hand=%v discard=%v", p.Hand, p.Discard)
+	}
+}
+
 func TestAdventurerFindsTwoTreasures(t *testing.T) {
 	p, o, k := newTestPlayers()
 	p.Deck = []string{"estate", "copper", "chapel", "silver"}

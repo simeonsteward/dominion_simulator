@@ -127,12 +127,7 @@ func registerProsperityCards() {
 	RegisterCard(&Card{ID: "city", Name: "City", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		owner.Actions += 2
-		empties := 0
-		for _, pile := range kingdom.Supply {
-			if pile.Count == 0 {
-				empties++
-			}
-		}
+		empties := emptyPileCount(kingdom)
 		if empties >= 1 {
 			owner.Draw(1)
 			owner.Buys += 1

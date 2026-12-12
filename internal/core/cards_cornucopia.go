@@ -124,14 +124,7 @@ func registerCornucopiaCards() {
 			// Distinct names in play, counting this Horn (which the
 			// engine has not moved to CardsInPlay yet).
 			limit := distinctInPlayCount(owner)
-			found := false
-			for _, id := range owner.CardsInPlay {
-				if id == "horn_of_plenty" {
-					found = true
-					break
-				}
-			}
-			if !found {
+			if countInPlay(owner, "horn_of_plenty") == 0 {
 				limit++
 			}
 			if gain := owner.chooseBuyUpToCost(opponent, kingdom, limit, false); gain != "" {

@@ -629,6 +629,48 @@ func TestAdvanceModeOverridePassAndDefaultTrash(t *testing.T) {
 	require.Empty(t, p2.GainedThisTurn)
 }
 
+// Common-mechanics sweep (docs/common-mechanics.md §3/§5, MAJOR family):
+// Advance's gain keeps the deleted empiresGainUpTo no-BuyPriority shape
+// via a nil-owner ChooseGainUpToCost + Gain, so the most expensive
+// eligible Action wins even when BuyPriority prefers a cheaper one
+// (a priority-first GainUpToCost would gain Village here).
+func TestAdvanceGainIgnoresBuyPriority(t *testing.T) {
+	p, o, k := newTestPlayers()
+	for _, pile := range k.Supply {
+		pile.Count = 0
+	}
+	k.Supply["village"].Count = 10 // $3 Action, the BuyPriority pick
+	k.Supply["smithy"].Count = 10  // $4 Action, the highest-cost fallback pick
+	k.Supply["silver"].Count = 10  // not an Action: the Accept predicate excludes it
+	p.Priorities.BuyPriority = []CardCondition{{CardID: "village", Condition: always()}}
+	p.Hand = map[string]int{"moat": 1}
+	p.Cards = map[string]int{"moat": 1}
+	MustCard("advance").EventEffect(p, o, k)
+	require.Equal(t, 0, p.Hand["moat"]) // the Action Advance trashes
+	require.Equal(t, 1, k.Trash["moat"])
+	require.Equal(t, 1, p.Cards["smithy"]) // $4 fallback, NOT the $3 Village priority pick
+	require.Equal(t, 0, p.Cards["village"])
+}
+
+// Same MAJOR-family preservation for Banquet: highest-cost non-Victory
+// card costing up to $5, ignoring BuyPriority (which prefers Silver).
+func TestBanquetGainIgnoresBuyPriority(t *testing.T) {
+	p, o, k := newTestPlayers()
+	for _, pile := range k.Supply {
+		pile.Count = 0
+	}
+	k.Supply["copper"].Count = 10
+	k.Supply["silver"].Count = 10 // $3 non-Victory, the BuyPriority pick
+	k.Supply["smithy"].Count = 10 // $4 non-Victory, the highest-cost fallback pick
+	k.Supply["duchy"].Count = 10  // $5 Victory: the Accept predicate excludes it
+	p.Priorities.BuyPriority = []CardCondition{{CardID: "silver", Condition: always()}}
+	MustCard("banquet").EventEffect(p, o, k)
+	require.Equal(t, 2, p.Cards["copper"]) // Banquet's two fixed Coppers
+	require.Equal(t, 1, p.Cards["smithy"]) // $4 fallback, NOT the $3 Silver priority pick
+	require.Equal(t, 0, p.Cards["silver"])
+	require.Equal(t, 0, p.Cards["duchy"])
+}
+
 // Wave-5 choice policy (Empires Events): Annex defaults to keeping
 // the 5 most valuable discard cards; an amount override keeps fewer.
 func TestAnnexAmountOverrideAndDefaultKeepFive(t *testing.T) {

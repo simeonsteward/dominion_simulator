@@ -27,7 +27,7 @@ import "sort"
 //     duration ends (persistent Endless Chalice never removes its).
 //   - Jewelled Egg's when-you-trash clause is a real OnTrashEffect and
 //     Doubloons' when-gain clause a real OnGainEffect; trashes routed
-//     through TrashCardFromHand (plunderTrashFromHand below) fire them.
+//     through TrashCardFromHand fire them.
 //   - Attacks (Cutthroat, Siren, Trickster, Sword, Frigate's entry)
 //     consult AttackBlocked(opponent) before the attack part.
 //   - Events (15) are registered as CardTypeEvent cards with
@@ -172,37 +172,11 @@ func plunderGainLoot(owner *Player, kingdom *Kingdom, toHand bool) string {
 	return id
 }
 
-// plunderTrashFromHand trashes a card from hand through the real
-// TrashCardFromHand path, so Jewelled Egg's OnTrashEffect (gain a
-// Loot) fires whenever this file's effects trash an Egg. Trashes by
-// other expansions' effects that route through TrashCardFromHand now
-// fire it too (previously only this local helper did). With a nil
-// kingdom (direct PlayTreasureFull calls) it falls back to a manual
-// trash with no Trash-pile entry and no hook.
-func plunderTrashFromHand(owner *Player, kingdom *Kingdom, cardID string) bool {
-	if kingdom != nil {
-		return owner.TrashCardFromHand(kingdom, cardID, 1)
-	}
-	return plunderManualTrash(owner, cardID)
-}
-
 // plunderAppendDurationMat puts qty copies of id on the owner's
 // DurationMat (one entry per copy kept in play across Cleanup).
 func plunderAppendDurationMat(owner *Player, id string, qty int) {
 	for i := 0; i < qty; i++ {
 		owner.DurationMat = append(owner.DurationMat, id)
-	}
-}
-
-// plunderRemoveDurationMat removes the first occurrence of id from
-// the owner's DurationMat. DurationEffects call it when their
-// duration ends (Turn iterates a snapshot, so this is safe).
-func plunderRemoveDurationMat(owner *Player, id string) {
-	for i, mid := range owner.DurationMat {
-		if mid == id {
-			owner.DurationMat = append(owner.DurationMat[:i], owner.DurationMat[i+1:]...)
-			return
-		}
 	}
 }
 
@@ -228,18 +202,6 @@ func plunderRemoveAllDurationMat(owner *Player, id string) {
 	owner.DurationMat = kept
 }
 
-// plunderRemoveFromCardsInPlay removes the first occurrence of id from
-// CardsInPlay. Ownership (Cards) is unchanged by the zone move alone.
-func plunderRemoveFromCardsInPlay(owner *Player, id string) bool {
-	for i, pid := range owner.CardsInPlay {
-		if pid == id {
-			owner.CardsInPlay = append(owner.CardsInPlay[:i], owner.CardsInPlay[i+1:]...)
-			return true
-		}
-	}
-	return false
-}
-
 // plunderTrashInPlayCopy trashes one copy of id that is in play (its
 // DurationMat entry, if any, is the caller's to remove or retain as a
 // pending marker): the copy leaves CardsInPlay, ownership (Cards)
@@ -248,7 +210,7 @@ func plunderRemoveFromCardsInPlay(owner *Player, id string) bool {
 // Cabin Boy (DurationEffect), where the card being trashed is in play,
 // not in hand, so TrashCardFromHand cannot be used.
 func plunderTrashInPlayCopy(owner *Player, kingdom *Kingdom, id string) bool {
-	plunderRemoveFromCardsInPlay(owner, id)
+	RemoveOneFromPlay(owner, id)
 	if owner.Cards[id] < 1 {
 		return false
 	}
@@ -339,39 +301,21 @@ func plunderSetAsideUpTo(owner, opponent *Player, kingdom *Kingdom, n int, exclu
 // heuristics are the card's documented ones).
 func plunderEnlargeOnce(owner, opponent *Player, kingdom *Kingdom) {
 	trash := owner.chooseTrashFromHand(opponent, kingdom, true)
-	if trash == "" || !plunderTrashFromHand(owner, kingdom, trash) {
+	if trash == "" {
 		return
 	}
-	if gain := plunderChooseGainUpToCost(owner, opponent, kingdom, MustCard(trash).Cost+2); gain != "" {
+	trashed := false
+	if kingdom != nil {
+		trashed = owner.TrashCardFromHand(kingdom, trash, 1)
+	} else {
+		trashed = plunderManualTrash(owner, trash)
+	}
+	if !trashed {
+		return
+	}
+	if gain := ChooseGainUpToCost(owner, opponent, kingdom, MustCard(trash).Cost+2, GainOptions{Accept: func(c *Card) bool { return !plunderIsLoot(c.ID) }}); gain != "" {
 		_ = owner.Gain(kingdom, gain, 1)
 	}
-}
-
-// plunderMoveGainedToDeckTop moves one copy of gainedID from wherever
-// it landed (discard for the usual Gain, hand for GainToHand, Exile
-// for GainToExile) onto the top of the deck. WatchGain carries no
-// destination information, so the search order is a documented
-// heuristic: discard first (the common path), then hand, then Exile,
-// then already-on-top-of-deck. A card already on top of the deck
-// (GainToTopDeck) with no incidental copy in discard/hand is a no-op.
-func plunderMoveGainedToDeckTop(owner *Player, gainedID string) bool {
-	if plunderRemoveFromDiscard(owner, gainedID) {
-		owner.Deck = append([]string{gainedID}, owner.Deck...)
-		return true
-	}
-	if owner.Hand[gainedID] > 0 {
-		owner.Hand[gainedID]--
-		owner.Deck = append([]string{gainedID}, owner.Deck...)
-		return true
-	}
-	for i, id := range owner.Exile {
-		if id == gainedID {
-			owner.Exile = append(owner.Exile[:i], owner.Exile[i+1:]...)
-			owner.Deck = append([]string{gainedID}, owner.Deck...)
-			return true
-		}
-	}
-	return len(owner.Deck) > 0 && owner.Deck[0] == gainedID
 }
 
 // plunderPlayGainedTreasure plays a just-gained Treasure for Mining
@@ -422,25 +366,6 @@ func plunderRemoveFromDiscard(owner *Player, id string) bool {
 	return false
 }
 
-// plunderPlayActionFree plays an Action the owner already holds
-// (Staff, Orb, Invasion's Attack, Spell Scroll's gain) without
-// consuming an Action: the card leaves hand, joins CardsInPlay, and
-// its PlayAction runs with the real opponent/kingdom. This mirrors
-// PlayActionFromHand minus the Actions-- (playing it "for free" is
-// what those cards specify); direct invocation is used because
-// PlayActionFromHand requires Actions >= 1 and would consume one.
-func plunderPlayActionFree(owner, opponent *Player, kingdom *Kingdom, id string) bool {
-	if owner.Hand[id] < 1 || !IsCard(id) {
-		return false
-	}
-	owner.Hand[id]--
-	owner.CardsInPlay = append(owner.CardsInPlay, id)
-	if fn := MustCard(id).PlayAction; fn != nil {
-		fn(owner, opponent, kingdom)
-	}
-	return true
-}
-
 // plunderSpellScrollEffect resolves one Spell Scroll: trash this
 // copy, gain a card costing up to $6 (cheaper than $7*; Loot
 // excluded as non-Supply) to hand, and play it free if it is an
@@ -462,7 +387,7 @@ func plunderSpellScrollEffect(owner, opponent *Player, kingdom *Kingdom) {
 	}
 	kingdom.AddTrash("spell_scroll", 1)
 	owner.Cards["spell_scroll"]--
-	gain := plunderChooseGainUpToCost(owner, opponent, kingdom, 6)
+	gain := ChooseGainUpToCost(owner, opponent, kingdom, 6, GainOptions{Accept: func(c *Card) bool { return !plunderIsLoot(c.ID) }})
 	if gain == "" {
 		return
 	}
@@ -473,7 +398,7 @@ func plunderSpellScrollEffect(owner, opponent *Player, kingdom *Kingdom) {
 	if gained.HasType(CardTypeTreasure) {
 		_ = owner.playTreasureFromHand(gain, 1, opponent, kingdom)
 	} else if gained.HasType(CardTypeAction) {
-		plunderPlayActionFree(owner, opponent, kingdom, gain)
+		PlayCardFromHandFree(owner, opponent, kingdom, gain)
 	}
 }
 
@@ -676,29 +601,6 @@ func plunderDiscardUpToOwner(owner *Player, n int) int {
 	return discarded
 }
 
-// plunderChooseGainUpToCost mirrors chooseBuyUpToCost but never picks a
-// Loot card (Loot is not in the Supply and cannot be gained this way).
-func plunderChooseGainUpToCost(owner, opponent *Player, kingdom *Kingdom, maxCost int) string {
-	for _, priority := range owner.Priorities.BuyPriority {
-		cardID := priority.CardID
-		if plunderIsLoot(cardID) {
-			continue
-		}
-		card := MustCard(cardID)
-		pile := kingdom.Supply[cardID]
-		if pile == nil || pile.Count <= 0 || card.Cost > maxCost {
-			continue
-		}
-		if card.PotionCost > 0 || card.DebtCost > 0 {
-			continue
-		}
-		if priority.Condition(owner, opponent, kingdom) {
-			return cardID
-		}
-	}
-	return ""
-}
-
 // plunderCardScore is a simple keep-value heuristic for Mapmaker:
 // coins are worth most, then Actions, then other cards; Curse is worst.
 func plunderCardScore(id string) int {
@@ -790,7 +692,7 @@ func registerPlunderCards() {
 				}
 			}
 		}
-		plunderRemoveDurationMat(owner, "cabin_boy")
+		RemoveDurationEntry(owner, "cabin_boy")
 		if gain != "" && plunderTrashInPlayCopy(owner, kingdom, "cabin_boy") {
 			_ = owner.Gain(kingdom, gain, 1)
 			return
@@ -809,8 +711,8 @@ func registerPlunderCards() {
 		owner.Draw(3)
 		plunderAppendDurationMat(owner, "crew", 1)
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		plunderRemoveDurationMat(owner, "crew")
-		if plunderRemoveFromCardsInPlay(owner, "crew") {
+		RemoveDurationEntry(owner, "crew")
+		if RemoveOneFromPlay(owner, "crew") {
 			owner.Deck = append([]string{"crew"}, owner.Deck...)
 		}
 	}})
@@ -848,7 +750,7 @@ func registerPlunderCards() {
 		if plunderCountDurationMat(owner, "cutthroat") == 0 {
 			return
 		}
-		plunderRemoveDurationMat(owner, "cutthroat")
+		RemoveDurationEntry(owner, "cutthroat")
 		plunderGainLoot(owner, kingdom, false)
 	}})
 
@@ -865,7 +767,7 @@ func registerPlunderCards() {
 		plunderAppendDurationMat(owner, "enlarge", 1)
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
 		plunderEnlargeOnce(owner, opponent, kingdom)
-		plunderRemoveDurationMat(owner, "enlarge")
+		RemoveDurationEntry(owner, "enlarge")
 	}})
 
 	// First Mate $5, Action: play any number of Action cards with the
@@ -904,7 +806,7 @@ func registerPlunderCards() {
 		owner.Coins += 2
 		plunderAppendDurationMat(owner, "flagship", 1)
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		plunderRemoveDurationMat(owner, "flagship")
+		RemoveDurationEntry(owner, "flagship")
 	}})
 
 	// Fortune Hunter $4, Action: +$2. Look at the top 3 cards of your
@@ -950,7 +852,7 @@ func registerPlunderCards() {
 		owner.Coins += 3
 		plunderAppendDurationMat(owner, "frigate", 1)
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		plunderRemoveDurationMat(owner, "frigate")
+		RemoveDurationEntry(owner, "frigate")
 	}})
 
 	// Grotto $2, Action-Duration (wiki-verified): +1 Action. Set aside
@@ -991,18 +893,10 @@ func registerPlunderCards() {
 		for i := 0; i < count; i++ {
 			// Skip any Cage trigger sentinel ("cage") sitting in the
 			// shared SetAside: it belongs to a pending Cage return.
-			idx := -1
-			for j, id := range owner.SetAside {
-				if id != "cage" {
-					idx = j
-					break
-				}
-			}
-			if idx < 0 {
+			id, ok := PopSetAside(owner, func(id string) bool { return id != "cage" })
+			if !ok {
 				break
 			}
-			id := owner.SetAside[idx]
-			owner.SetAside = append(owner.SetAside[:idx], owner.SetAside[idx+1:]...)
 			owner.Discard = append(owner.Discard, id)
 		}
 		owner.Draw(count)
@@ -1034,7 +928,7 @@ func registerPlunderCards() {
 		plunderAppendDurationMat(owner, "longship", 1)
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(2)
-		plunderRemoveDurationMat(owner, "longship")
+		RemoveDurationEntry(owner, "longship")
 	}})
 
 	// Mapmaker $4, Action-Reaction: look at the top 4 cards of your
@@ -1076,7 +970,16 @@ func registerPlunderCards() {
 	// once Maroon is played, so there is no MayDo/amount gate to add.
 	RegisterCard(&Card{ID: "maroon", Name: "Maroon", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
 		trash := owner.chooseTrashFromHand(opponent, kingdom, true)
-		if trash == "" || !plunderTrashFromHand(owner, kingdom, trash) {
+		if trash == "" {
+			return
+		}
+		trashed := false
+		if kingdom != nil {
+			trashed = owner.TrashCardFromHand(kingdom, trash, 1)
+		} else {
+			trashed = plunderManualTrash(owner, trash)
+		}
+		if !trashed {
 			return
 		}
 		owner.Draw(2 * len(MustCard(trash).Types.ToSlice()))
@@ -1110,7 +1013,7 @@ func registerPlunderCards() {
 		if !MustCard(gainedID).HasType(CardTypeTreasure) {
 			return
 		}
-		if !plunderRemoveFromCardsInPlay(owner, "mining_road") {
+		if !RemoveOneFromPlay(owner, "mining_road") {
 			return
 		}
 		owner.Discard = append(owner.Discard, "mining_road")
@@ -1154,21 +1057,22 @@ func registerPlunderCards() {
 	}, DurationEffect: func(owner, opponent *Player, kingdom *Kingdom) {
 		// Take branch: first stored card, skipping any Cage trigger
 		// sentinel ("cage") in the shared SetAside.
-		for _, id := range owner.SetAside {
-			if id != "cage" {
-				_ = owner.TakeFromSetAside(id)
-				return
+		if id, ok := PopSetAside(owner, func(id string) bool { return id != "cage" }); ok {
+			if owner.Hand == nil {
+				owner.Hand = map[string]int{}
 			}
+			owner.Hand[id]++
+			return
 		}
 		if kingdom == nil {
 			return
 		}
-		if gain := plunderChooseGainUpToCost(owner, opponent, kingdom, 4); gain != "" {
+		if gain := ChooseGainUpToCost(owner, opponent, kingdom, 4, GainOptions{Accept: func(c *Card) bool { return !plunderIsLoot(c.ID) }}); gain != "" {
 			if owner.Gain(kingdom, gain, 1) && plunderRemoveFromDiscard(owner, gain) {
 				owner.SetAside = append(owner.SetAside, gain)
 			}
 		}
-		// Persistent: no plunderRemoveDurationMat here.
+		// Persistent: no RemoveDurationEntry here.
 	}})
 
 	// Search $2, Action-Duration (wiki-verified): +$2. The next time a
@@ -1200,7 +1104,7 @@ func registerPlunderCards() {
 		if plunderCountDurationMat(owner, "search") == 0 {
 			return
 		}
-		plunderRemoveDurationMat(owner, "search")
+		RemoveDurationEntry(owner, "search")
 		plunderTrashInPlayCopy(owner, kingdom, "search")
 		plunderGainLoot(owner, kingdom, false)
 	}})
@@ -1229,7 +1133,7 @@ func registerPlunderCards() {
 		if plunderCountDurationMat(owner, "secluded_shrine") == 0 {
 			return
 		}
-		plunderRemoveDurationMat(owner, "secluded_shrine")
+		RemoveDurationEntry(owner, "secluded_shrine")
 		for i := 0; i < 2; i++ {
 			pick := ""
 			for _, pref := range []string{"curse", "estate", "copper", "duchy"} {
@@ -1254,7 +1158,7 @@ func registerPlunderCards() {
 					}
 				}
 			}
-			if pick == "" || !plunderTrashFromHand(owner, kingdom, pick) {
+			if pick == "" || !owner.TrashCardFromHand(kingdom, pick, 1) {
 				break
 			}
 		}
@@ -1271,7 +1175,16 @@ func registerPlunderCards() {
 		owner.Actions++
 		owner.Coins++
 		for _, id := range []string{"curse", "estate"} {
-			if owner.Hand[id] > 0 && plunderTrashFromHand(owner, kingdom, id) {
+			if owner.Hand[id] == 0 {
+				continue
+			}
+			trashed := false
+			if kingdom != nil {
+				trashed = owner.TrashCardFromHand(kingdom, id, 1)
+			} else {
+				trashed = plunderManualTrash(owner, id)
+			}
+			if trashed {
 				break
 			}
 		}
@@ -1301,7 +1214,7 @@ func registerPlunderCards() {
 				break
 			}
 		}
-		plunderRemoveDurationMat(owner, "siren")
+		RemoveDurationEntry(owner, "siren")
 	}})
 
 	// Stowaway $3, Action-Duration-Reaction: at the start of your next
@@ -1313,7 +1226,7 @@ func registerPlunderCards() {
 		plunderAppendDurationMat(owner, "stowaway", 1)
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(2)
-		plunderRemoveDurationMat(owner, "stowaway")
+		RemoveDurationEntry(owner, "stowaway")
 	}})
 
 	// Swamp Shacks $4, Action: +2 Actions, +1 Card per 3 cards you have
@@ -1412,7 +1325,7 @@ func registerPlunderCards() {
 		if plunderCountDurationMat(owner, "abundance") == 0 {
 			return
 		}
-		plunderRemoveDurationMat(owner, "abundance")
+		RemoveDurationEntry(owner, "abundance")
 		owner.Buys++
 		owner.Coins += 3
 	}})
@@ -1427,7 +1340,7 @@ func registerPlunderCards() {
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Buys++
 		owner.Coins += 3
-		plunderRemoveDurationMat(owner, "buried_treasure")
+		RemoveDurationEntry(owner, "buried_treasure")
 	}})
 
 	// Cage $2, Treasure-Duration (wiki-verified): set aside up to 4
@@ -1535,7 +1448,15 @@ func registerPlunderCards() {
 					best = id
 				}
 			}
-			if best != "" && plunderTrashFromHand(owner, kingdom, best) {
+			trashed := false
+			if best != "" {
+				if kingdom != nil {
+					trashed = owner.TrashCardFromHand(kingdom, best, 1)
+				} else {
+					trashed = plunderManualTrash(owner, best)
+				}
+			}
+			if trashed {
 				owner.Coins += bestCost
 			}
 		}
@@ -1664,7 +1585,15 @@ func registerPlunderCards() {
 					best = id
 				}
 			}
-			if best != "" && plunderTrashFromHand(owner, kingdom, best) && kingdom != nil {
+			trashed := false
+			if best != "" {
+				if kingdom != nil {
+					trashed = owner.TrashCardFromHand(kingdom, best, 1)
+				} else {
+					trashed = plunderManualTrash(owner, best)
+				}
+			}
+			if trashed && kingdom != nil {
 				plunderGainLoot(owner, kingdom, true)
 			}
 		}
@@ -1682,11 +1611,20 @@ func registerPlunderCards() {
 	}, DurationEffect: func(owner, _ *Player, kingdom *Kingdom) {
 		owner.Draw(1)
 		for _, id := range []string{"curse", "estate"} {
-			if owner.Hand[id] > 0 && plunderTrashFromHand(owner, kingdom, id) {
+			if owner.Hand[id] == 0 {
+				continue
+			}
+			trashed := false
+			if kingdom != nil {
+				trashed = owner.TrashCardFromHand(kingdom, id, 1)
+			} else {
+				trashed = plunderManualTrash(owner, id)
+			}
+			if trashed {
 				break
 			}
 		}
-		plunderRemoveDurationMat(owner, "rope")
+		RemoveDurationEntry(owner, "rope")
 	}})
 
 	// Sack of Loot $6, Treasure: worth $1, +1 Buy, gain a Loot (to
@@ -1794,7 +1732,7 @@ func registerPlunderCards() {
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Coins++
 		owner.Buys++
-		// Persistent: no plunderRemoveDurationMat here.
+		// Persistent: no RemoveDurationEntry here.
 	}})
 
 	// Figurehead $7*, Treasure-Duration-Loot: worth $3. At the start of
@@ -1804,16 +1742,16 @@ func registerPlunderCards() {
 		plunderAppendDurationMat(owner, "figurehead", quantity)
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(2)
-		plunderRemoveDurationMat(owner, "figurehead")
+		RemoveDurationEntry(owner, "figurehead")
 	}})
 
 	// Hammer $7*, Treasure-Loot: worth $3, gain a card costing up to
-	// $4 (not optional; choice via plunderChooseGainUpToCost, Loot
+	// $4 (not optional; choice via ChooseGainUpToCost, Loot
 	// excluded). Skipped on nil-kingdom calls.
 	RegisterCard(&Card{ID: "hammer", Name: "Hammer", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, opponent *Player, kingdom *Kingdom, quantity int) {
 		owner.Coins += 3 * quantity
 		for i := 0; i < quantity && kingdom != nil; i++ {
-			if gain := plunderChooseGainUpToCost(owner, opponent, kingdom, 4); gain != "" {
+			if gain := ChooseGainUpToCost(owner, opponent, kingdom, 4, GainOptions{Accept: func(c *Card) bool { return !plunderIsLoot(c.ID) }}); gain != "" {
 				_ = owner.Gain(kingdom, gain, 1)
 			}
 		}
@@ -1826,7 +1764,7 @@ func registerPlunderCards() {
 	// clause is not once-only, so there is no consumption; a copy
 	// merely in hand does not fire). The "may" is always taken —
 	// the gained copy is moved onto the top of the deck from wherever
-	// it landed (see plunderMoveGainedToDeckTop for the destination
+	// it landed (see TopdeckGainedCard for the destination
 	// heuristic). Cards gained to the top of the deck already need
 	// no move.
 	RegisterCard(&Card{ID: "insignia", Name: "Insignia", Cost: 7, Types: cardTypes(CardTypeTreasure, CardTypeLoot), Coin: 3, PlayTreasureFull: func(owner, _ *Player, _ *Kingdom, quantity int) {
@@ -1838,7 +1776,7 @@ func registerPlunderCards() {
 		if countInPlay(owner, "insignia") == 0 {
 			return
 		}
-		plunderMoveGainedToDeckTop(owner, gainedID)
+		TopdeckGainedCard(owner, gainedID)
 	}})
 
 	// Jewels $7*, Treasure-Duration-Loot: worth $3, +1 Buy. At the start
@@ -1852,13 +1790,9 @@ func registerPlunderCards() {
 		owner.Buys += quantity
 		plunderAppendDurationMat(owner, "jewels", quantity)
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		plunderRemoveDurationMat(owner, "jewels")
-		for i, id := range owner.CardsInPlay {
-			if id == "jewels" {
-				owner.CardsInPlay = append(owner.CardsInPlay[:i], owner.CardsInPlay[i+1:]...)
-				owner.Deck = append(owner.Deck, "jewels")
-				break
-			}
+		RemoveDurationEntry(owner, "jewels")
+		if RemoveOneFromPlay(owner, "jewels") {
+			owner.Deck = append(owner.Deck, "jewels")
 		}
 	}})
 
@@ -1866,7 +1800,7 @@ func registerPlunderCards() {
 	// one: play an Action or Treasure from it, or +1 Buy and +$3.
 	// Implemented with PlayTreasureFull: the highest-cost Action-or-
 	// Treasure in discard is played (removed from discard into hand,
-	// then played free — plunderPlayActionFree for Actions,
+	// then played free — PlayCardFromHandFree for Actions,
 	// playTreasureFromHand for Treasures); if discard holds neither,
 	// the +1 Buy/+$3 branch is taken. Choice heuristic (documented):
 	// always play from discard when possible, even when +$3 might be
@@ -1892,7 +1826,7 @@ func registerPlunderCards() {
 			if best != "" && plunderRemoveFromDiscard(owner, best) {
 				owner.Hand[best]++
 				if MustCard(best).HasType(CardTypeAction) && MustCard(best).PlayAction != nil {
-					plunderPlayActionFree(owner, opponent, kingdom, best)
+					PlayCardFromHandFree(owner, opponent, kingdom, best)
 				} else {
 					_ = owner.playTreasureFromHand(best, 1, opponent, kingdom)
 				}
@@ -1912,7 +1846,16 @@ func registerPlunderCards() {
 		owner.Buys += quantity
 		for i := 0; i < quantity; i++ {
 			for _, id := range []string{"curse", "estate"} {
-				if owner.Hand[id] > 0 && plunderTrashFromHand(owner, kingdom, id) {
+				if owner.Hand[id] == 0 {
+					continue
+				}
+				trashed := false
+				if kingdom != nil {
+					trashed = owner.TrashCardFromHand(kingdom, id, 1)
+				} else {
+					trashed = plunderManualTrash(owner, id)
+				}
+				if trashed {
 					break
 				}
 			}
@@ -1988,7 +1931,7 @@ func registerPlunderCards() {
 
 	// Staff $7*, Treasure-Loot: worth $3, +1 Buy. You may play an
 	// Action card from your hand. Implemented via
-	// plunderPlayActionFree: the heuristic Action from hand
+	// PlayCardFromHandFree: the heuristic Action from hand
 	// (ActionPlayPriority, else highest-cost) is removed from hand,
 	// appended to CardsInPlay, and its PlayAction invoked with the
 	// real opponent/kingdom, consuming no Action (Staff says "play
@@ -2000,7 +1943,7 @@ func registerPlunderCards() {
 		owner.Buys += quantity
 		for i := 0; i < quantity; i++ {
 			if id := plunderPickActionFromHand(owner, opponent, kingdom); id != "" {
-				plunderPlayActionFree(owner, opponent, kingdom, id)
+				PlayCardFromHandFree(owner, opponent, kingdom, id)
 			}
 		}
 	}})
@@ -2123,7 +2066,9 @@ func registerPlunderCards() {
 	// Invasion $10, Event: You may play an Attack from your hand.
 	// Gain a Duchy. Gain an Action onto your deck. Gain a Loot; play
 	// it. Done in that order (wiki FAQ): optional Attack played free
-	// via plunderPlayActionFree if held (heuristic pick), Duchy
+	// via PlayCardFromHandFree if held (heuristic pick; a
+	// Treasure-Attack fallback pick is rejected by the canonical
+	// Action-only free play and stays in hand), Duchy
 	// gained, heuristic Action gained to top of deck, Loot gained to
 	// discard then played (removed from discard into hand and played
 	// via playTreasureFromHand/playTreasureFull; a Spell Scroll Loot
@@ -2133,7 +2078,7 @@ func registerPlunderCards() {
 			return
 		}
 		if id := plunderPickAttackFromHand(owner, opponent, kingdom); id != "" {
-			plunderPlayActionFree(owner, opponent, kingdom, id)
+			PlayCardFromHandFree(owner, opponent, kingdom, id)
 		}
 		_ = owner.Gain(kingdom, "duchy", 1)
 		if gain := plunderChooseActionGain(owner, opponent, kingdom); gain != "" {
@@ -2270,7 +2215,7 @@ func registerPlunderCards() {
 	// gain an Estate from the trash, and if you did, gain a card
 	// costing up to $5. Choice heuristic: prefer the Estate branch
 	// when an Estate is in the trash (then gain up-to-$5 via
-	// plunderChooseGainUpToCost); otherwise trash a
+	// ChooseGainUpToCost); otherwise trash a
 	// beneficial-priority card from hand. Gaining the Estate uses
 	// RemoveFromTrash + addToDiscard (the unexported gain-to-discard
 	// path, since it is not a Supply gain).
@@ -2280,7 +2225,7 @@ func registerPlunderCards() {
 		}
 		if kingdom.Trash["estate"] > 0 && kingdom.RemoveFromTrash("estate", 1) {
 			owner.addToDiscard("estate", 1)
-			if gain := plunderChooseGainUpToCost(owner, opponent, kingdom, 5); gain != "" {
+			if gain := ChooseGainUpToCost(owner, opponent, kingdom, 5, GainOptions{Accept: func(c *Card) bool { return !plunderIsLoot(c.ID) }}); gain != "" {
 				_ = owner.Gain(kingdom, gain, 1)
 			}
 			return

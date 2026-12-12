@@ -161,7 +161,7 @@ func registerRenaissanceCards() {
 		owner.Coins += 2
 		owner.DurationMat = append(owner.DurationMat, "cargo_ship")
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		renaissanceRemoveDurationMatEntry(owner, "cargo_ship")
+		RemoveDurationEntry(owner, "cargo_ship")
 		owner.Draw(1)
 	}})
 
@@ -270,9 +270,9 @@ func registerRenaissanceCards() {
 	// Exact amounts: gain bound is $4 (not $5); the -$1 is applied after
 	// gaining via CostReduction (reset at Cleanup; applied in
 	// PurchasePhase). Gain target uses buy-priority heuristics
-	// (renaissanceChooseGainUpTo).
+	// (ChooseGainUpToCost).
 	RegisterCard(&Card{ID: "inventor", Name: "Inventor", Cost: 4, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
-		if gain := renaissanceChooseGainUpTo(owner, opponent, kingdom, 4, false); gain != "" {
+		if gain := ChooseGainUpToCost(owner, opponent, kingdom, 4, GainOptions{}); gain != "" {
 			_ = owner.Gain(kingdom, gain, 1)
 		}
 		owner.CostReduction += 1
@@ -399,7 +399,7 @@ func registerRenaissanceCards() {
 			}
 		}
 	}, DurationEffect: func(owner, _ *Player, _ *Kingdom) {
-		renaissanceRemoveDurationMatEntry(owner, "research")
+		RemoveDurationEntry(owner, "research")
 		owner.Draw(1)
 	}})
 
@@ -442,7 +442,7 @@ func registerRenaissanceCards() {
 	// Exact (gain is to hand via GainToHand, bound $4, Treasure check on
 	// the gained card); target uses buy-priority heuristics.
 	RegisterCard(&Card{ID: "sculptor", Name: "Sculptor", Cost: 5, Types: cardTypes(CardTypeAction), PlayAction: func(owner, opponent *Player, kingdom *Kingdom) {
-		gain := renaissanceChooseGainUpTo(owner, opponent, kingdom, 4, false)
+		gain := ChooseGainUpToCost(owner, opponent, kingdom, 4, GainOptions{})
 		if gain != "" && owner.GainToHand(kingdom, gain, 1) && MustCard(gain).HasType(CardTypeTreasure) {
 			owner.Villagers += 1
 		}
@@ -668,7 +668,7 @@ func registerRenaissanceProjects() {
 	// City Gate ($3, Project) — "At the start of your turn, +1 Card, then
 	// put a card from your hand onto your deck."
 	// Phase-4: TurnStartEffect draws 1, then topdecks the heuristically
-	// weakest card in hand (renaissanceWeakestInHand: Curse, then
+	// weakest card in hand (WeakestInHand: Curse, then
 	// Victory, then Copper, then lowest cost — the same scoring as the
 	// mandatory-trash fallback; the just-drawn card may be the one
 	// topdecked). If the draw found no card (empty deck+discard), the
@@ -676,7 +676,7 @@ func registerRenaissanceProjects() {
 	// mandatory "then put a card from your hand onto your deck".
 	RegisterCard(&Card{ID: "city_gate", Name: "City Gate", Cost: 3, Types: cardTypes(CardTypeProject), TurnStartEffect: func(owner, _ *Player, _ *Kingdom) {
 		owner.Draw(1)
-		if id := renaissanceWeakestInHand(owner); id != "" {
+		if id := WeakestInHand(owner); id != "" {
 			owner.TopDeckFromHand(id, 1)
 		}
 	}})
@@ -761,9 +761,15 @@ func registerRenaissanceProjects() {
 	// always taken: one gained copy is located (Hand, then Discard
 	// most-recent-first for Gain/buys, then deck top for
 	// GainToTopDeck, then Exile/SetAside), moved to hand, and played
-	// for free (renaissancePlayFromHandFree — no Action is spent, so
-	// it works in the Buy phase too; the played copy ends in
-	// CardsInPlay and discards at Clean-up like any played Action).
+	// for free (PlayCardFromHandFree plus the explicit
+	// CallReserve("after_action") wrap formerly inside
+	// renaissancePlayFromHandFree — no Action is spent, so it works
+	// in the Buy phase too; the played copy ends in CardsInPlay and
+	// discards at Clean-up like any played Action. APPROVED
+	// DEVIATION, docs/common-mechanics.md §3/§5: the canonical play
+	// moves hand -> play BEFORE the effect (the old helper ran the
+	// effect first via PlayActionFromHand), so the effect now
+	// observes the card already in play.)
 	// Documented deviations: gains/trashes inside the played card's
 	// effect do not fire On*/Watch* hooks (Kingdom.hookDepth is held
 	// while watchers dispatch); an OnGainEffect that gains another
@@ -800,14 +806,17 @@ func registerRenaissanceProjects() {
 	// Phase-4: TurnStartEffect reveals via RemoveTopDeck (which
 	// shuffles first if the deck is empty). A non-Action (or unknown
 	// ID) goes straight back on top. An Action is put into hand and
-	// played via renaissancePlayFromHandFree: PlayActionFromHand runs
-	// the effect-then-move order, and the Action it consumed is
-	// refunded (owner.Actions++), because the printed Piazza play is
-	// free and spends no Action — at turn start the owner normally
-	// has Actions >= 1, and the refund makes the net Action count
-	// exactly the Piazza card's own +/-Actions. If Actions < 1 the
-	// helper falls back to a manual free play (effect, then
-	// hand -> CardsInPlay, then CallReserve("after_action")).
+	// played for free via PlayCardFromHandFree (common.go: no Action
+	// is spent, so the net Action count is exactly the played card's
+	// own +/-Actions, and it works even at Actions < 1), followed by
+	// the explicit CallReserve("after_action", opponent, kingdom)
+	// wrap that the deleted renaissancePlayFromHandFree performed —
+	// the reserve still fires once, after the effect, on success
+	// (docs/common-mechanics.md §3/§5). APPROVED DEVIATION (§3/§5):
+	// the canonical play moves hand -> play BEFORE invoking the
+	// effect (the old helper ran PlayActionFromHand's
+	// effect-then-move order), so the effect now observes the card
+	// already in CardsInPlay and no longer in hand.
 	RegisterCard(&Card{ID: "piazza", Name: "Piazza", Cost: 5, Types: cardTypes(CardTypeProject), TurnStartEffect: func(owner, opponent *Player, kingdom *Kingdom) {
 		id, ok := owner.RemoveTopDeck()
 		if !ok {
@@ -818,7 +827,9 @@ func registerRenaissanceProjects() {
 			return
 		}
 		owner.Hand[id]++
-		renaissancePlayFromHandFree(owner, opponent, kingdom, id)
+		if PlayCardFromHandFree(owner, opponent, kingdom, id) {
+			owner.CallReserve("after_action", opponent, kingdom)
+		}
 	}})
 
 	// Road Network ($5, Project) — "When another player gains a Victory
@@ -918,7 +929,7 @@ func renaissanceTrashMandatory(owner, opponent *Player, kingdom *Kingdom) string
 	if owner.Priorities != nil {
 		trash = owner.chooseTrashFromHand(opponent, kingdom, false)
 	} else {
-		trash = renaissanceWeakestInHand(owner)
+		trash = WeakestInHand(owner)
 	}
 	if trash == "" {
 		return ""
@@ -927,43 +938,6 @@ func renaissanceTrashMandatory(owner, opponent *Player, kingdom *Kingdom) string
 		return ""
 	}
 	return trash
-}
-
-// renaissanceChooseGainUpTo picks a supply card costing at most maxCost,
-// preferring the owner's buy priorities (chooseBuyUpToCost) and falling
-// back to a deterministic scan: highest cost first, alphabetical on ties,
-// pile non-empty, no potion/debt (gaining is not buying).
-func renaissanceChooseGainUpTo(owner, opponent *Player, kingdom *Kingdom, maxCost int, treasureOnly bool) string {
-	if owner == nil || kingdom == nil {
-		return ""
-	}
-	if gain := owner.chooseBuyUpToCost(opponent, kingdom, maxCost, treasureOnly); gain != "" {
-		return gain
-	}
-	ids := make([]string, 0, len(kingdom.Supply))
-	for id := range kingdom.Supply {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	best := ""
-	bestCost := -1
-	for _, id := range ids {
-		pile := kingdom.Supply[id]
-		if pile == nil || pile.Count <= 0 {
-			continue
-		}
-		card := MustCard(id)
-		if card.Cost > maxCost || card.PotionCost > 0 || card.DebtCost > 0 {
-			continue
-		}
-		if treasureOnly && !card.HasType(CardTypeTreasure) {
-			continue
-		}
-		if card.Cost > bestCost {
-			best, bestCost = id, card.Cost
-		}
-	}
-	return best
 }
 
 // renaissancePatronCoffers grants +1 Coffers per Patron among revealed
@@ -1119,18 +1093,6 @@ func renaissanceImproveCleanup(owner *Player, kingdom *Kingdom) bool {
 	return false
 }
 
-// renaissanceRemoveDurationMatEntry removes the first DurationMat entry
-// equal to cardID (used by DurationEffects, which own removing their own
-// entry; iteration uses a snapshot, so this is safe mid-Turn).
-func renaissanceRemoveDurationMatEntry(owner *Player, cardID string) {
-	for i, id := range owner.DurationMat {
-		if id == cardID {
-			owner.DurationMat = append(owner.DurationMat[:i], owner.DurationMat[i+1:]...)
-			return
-		}
-	}
-}
-
 // renaissanceScepterReplayTarget returns the most recent non-Command
 // Action with a PlayAction still in owner's CardsInPlay (Scepter's replay
 // target), or "" if none is eligible. CardsInPlay is in play order, so
@@ -1242,37 +1204,6 @@ func renaissanceTreasurerTrashHand(owner, opponent *Player, kingdom *Kingdom) bo
 	return owner.TrashCardFromHand(kingdom, best, 1)
 }
 
-// renaissanceWeakestInHand returns the heuristically weakest card in
-// owner's hand, "" if the hand is empty (or holds only unknown IDs).
-// Scoring mirrors chooseTrashFromHand's fallback: Curse, then Victory
-// cards, then Copper, then lowest printed cost; alphabetical on ties.
-func renaissanceWeakestInHand(owner *Player) string {
-	if owner == nil {
-		return ""
-	}
-	best := ""
-	bestScore := 1 << 30
-	for cardID, count := range owner.Hand {
-		if count <= 0 || !IsCard(cardID) {
-			continue
-		}
-		card := MustCard(cardID)
-		score := card.Cost * 10
-		switch {
-		case cardID == "curse":
-			score -= 1000
-		case card.HasType(CardTypeVictory):
-			score -= 100
-		case cardID == "copper":
-			score -= 50
-		}
-		if score < bestScore || (score == bestScore && cardID < best) {
-			best, bestScore = cardID, score
-		}
-	}
-	return best
-}
-
 // renaissanceWeakestVictoryInHand returns the lowest-cost Victory card
 // in owner's hand (alphabetical on ties), "" if none. Curse is
 // excluded: the engine types it as Victory, but it is not a Victory
@@ -1296,37 +1227,6 @@ func renaissanceWeakestVictoryInHand(owner *Player) string {
 		}
 	}
 	return best
-}
-
-// renaissancePlayFromHandFree plays one Action copy from owner's hand
-// for free (Piazza / Innovation): the printed play spends no Action.
-// It uses PlayActionFromHand (effect-then-move order, then
-// CallReserve("after_action")) and refunds the Action it consumed, so
-// the net Action count changes only by the played card's own
-// +/-Actions. PlayActionFromHand can only fail here when
-// owner.Actions < 1 (hand/type are checked first) — e.g. Innovation
-// during the Buy phase — in which case it falls back to a manual free
-// play mirroring PlayActionFromHand's order. Returns false when no
-// copy is in hand or the card is not a registered Action.
-func renaissancePlayFromHandFree(owner, opponent *Player, kingdom *Kingdom, cardID string) bool {
-	if owner == nil || !IsCard(cardID) || owner.Hand[cardID] < 1 {
-		return false
-	}
-	card := MustCard(cardID)
-	if !card.HasType(CardTypeAction) {
-		return false
-	}
-	if owner.PlayActionFromHand(cardID, opponent, kingdom) {
-		owner.Actions++ // refund: the Piazza/Innovation play is free
-		return true
-	}
-	if card.PlayAction != nil {
-		card.PlayAction(owner, opponent, kingdom)
-	}
-	owner.Hand[cardID]--
-	owner.CardsInPlay = append(owner.CardsInPlay, cardID)
-	owner.CallReserve("after_action", opponent, kingdom)
-	return true
 }
 
 // renaissanceIsFirstActionGainThisTurn reports whether the gain that
@@ -1363,8 +1263,11 @@ func renaissanceIsFirstActionGainThisTurn(owner *Player, _ string) bool {
 // most-recent-first (Gain/buys), then the deck top (GainToTopDeck
 // prepends and the watch fires immediately), then Exile, then
 // SetAside. The copy is moved to hand and played via
-// renaissancePlayFromHandFree, ending in CardsInPlay. Returns false
-// when no copy can be located (the gain then stands unplayed).
+// PlayCardFromHandFree plus the explicit CallReserve("after_action")
+// wrap (the reserve firing the deleted renaissancePlayFromHandFree
+// performed, preserved here per docs/common-mechanics.md §3/§5),
+// ending in CardsInPlay. Returns false when no copy can be located
+// (the gain then stands unplayed).
 func renaissancePlayGainedCardFree(owner, opponent *Player, kingdom *Kingdom, cardID string) bool {
 	if owner == nil {
 		return false
@@ -1401,7 +1304,11 @@ func renaissancePlayGainedCardFree(owner, opponent *Player, kingdom *Kingdom, ca
 		owner.Hand = map[string]int{}
 	}
 	owner.Hand[cardID]++
-	return renaissancePlayFromHandFree(owner, opponent, kingdom, cardID)
+	if !PlayCardFromHandFree(owner, opponent, kingdom, cardID) {
+		return false
+	}
+	owner.CallReserve("after_action", opponent, kingdom)
+	return true
 }
 
 // renaissanceMoveHighestCostToTop moves the highest-cost card in
